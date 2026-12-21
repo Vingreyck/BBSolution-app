@@ -12,6 +12,19 @@ import androidx.sqlite.execSQL
  * valores de antes (observação opcional, sem vídeo, sem agendar) — a próxima
  * sincronização traz as regras novas do servidor. A fila de envio não é tocada.
  */
+/**
+ * Da versão 3 para a 4: a OS ganha o material usado e o previsto (estoque,
+ * 21/12/2026), guardados em JSON na própria linha da OS. As OS que já estão no
+ * celular ficam com as listas vazias até a próxima sincronização. A fila de
+ * envio não é tocada.
+ */
+val MIGRACAO_3_4: Migration = object : Migration(3, 4) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE `ordem` ADD COLUMN `materiaisJson` TEXT NOT NULL DEFAULT '[]'")
+        connection.execSQL("ALTER TABLE `ordem` ADD COLUMN `previstosJson` TEXT NOT NULL DEFAULT '[]'")
+    }
+}
+
 val MIGRACAO_2_3: Migration = object : Migration(2, 3) {
     override fun migrate(connection: SQLiteConnection) {
         connection.execSQL("ALTER TABLE `checklist_item` ADD COLUMN `exigeObservacao` TEXT NOT NULL DEFAULT 'nao'")

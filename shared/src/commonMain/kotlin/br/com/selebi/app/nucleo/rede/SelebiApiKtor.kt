@@ -147,6 +147,19 @@ class SelebiApiKtor(
 
     override suspend fun anotar(id: String, pedido: NotaPedido): NotaResposta = postar("ordens/$id/notas", pedido)
 
+    override suspend fun estoque(): EstoqueResposta = buscar("estoque")
+
+    override suspend fun registrarMaterial(id: String, pedido: MaterialPedido): MaterialResposta =
+        postar("ordens/$id/materiais", pedido)
+
+    override suspend fun corrigirMaterial(id: String, materialId: String, pedido: MaterialCorrecaoPedido): OrdemTalvezResposta =
+        ler(cliente.patch(base + "ordens/$id/materiais/$materialId") { corpo(pedido) })
+
+    override suspend fun removerMaterial(id: String, materialId: String): OrdemTalvezResposta =
+        ler(cliente.delete(base + "ordens/$id/materiais/$materialId"))
+
+    override suspend fun contagem(pedido: ContagemPedido): ContagemResposta = postar("estoque/contagem", pedido)
+
     override suspend fun enviarPosicoes(pedido: PosicoesPedido): PosicoesResposta = postar("posicoes", pedido)
 
     override suspend fun acompanhamento(): AcompanhamentoResposta = buscar("acompanhamento")

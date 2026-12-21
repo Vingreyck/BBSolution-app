@@ -8,6 +8,9 @@ import br.com.selebi.app.nucleo.modelo.Envio
 import br.com.selebi.app.nucleo.modelo.EventoOs
 import br.com.selebi.app.nucleo.modelo.ExigeObservacao
 import br.com.selebi.app.nucleo.modelo.ItemChecklist
+import br.com.selebi.app.nucleo.modelo.ItemEstoque
+import br.com.selebi.app.nucleo.modelo.MaterialPrevisto
+import br.com.selebi.app.nucleo.modelo.MaterialUsado
 import br.com.selebi.app.nucleo.modelo.ModoRastreio
 import br.com.selebi.app.nucleo.modelo.NotaOs
 import br.com.selebi.app.nucleo.modelo.Ordem
@@ -292,6 +295,31 @@ object AmostrasExecucao {
             evento("h2", "iniciada", "Atendimento iniciado", null, "Diego Andrade", "app", agora.minusDays(1).withHour(8).withMinute(12)),
             evento("h1", "deslocamento", "Saiu para o local", null, "Diego Andrade", "app", agora.minusDays(1).withHour(7).withMinute(30)),
         ),
+    )
+
+    /** A instalação no passo "Materiais": o kit previsto, parte confirmada, um registrado sem sinal. */
+    fun instalacaoComMateriais(): Ordem = instalacaoParaConcluir().copy(
+        previstos = listOf(
+            MaterialPrevisto("p1", "e1", "Microinversor Hoymiles HMS-2000-4T", "un", 2.0),
+            MaterialPrevisto("p2", "e2", "Módulo Trina Vertex N 710 W", "un", 8.0),
+            MaterialPrevisto("p3", "e3", "Conector MC4 (par)", "par", 4.0),
+            MaterialPrevisto("p4", null, "Estrutura para telhado fibrocimento", "cj", 2.0),
+        ),
+        materiais = listOf(
+            MaterialUsado("m1", "e1", "Microinversor Hoymiles HMS-2000-4T", "un", 2.0),
+            MaterialUsado("m2", "e2", "Módulo Trina Vertex N 710 W", "un", 8.0),
+            MaterialUsado("m3", "e4", "Cabo solar 6 mm preto", "m", 35.0, pendente = true),
+        ),
+    )
+
+    /** A lista do estoque que o celular guarda. */
+    fun estoque(): List<ItemEstoque> = listOf(
+        ItemEstoque("e4", "Cabo solar 6 mm preto", "m", 165.0, ean = "7891234567895"),
+        ItemEstoque("e5", "Cabo solar 6 mm vermelho", "m", 6.0),
+        ItemEstoque("e3", "Conector MC4 (par)", "par", 54.0, codigo = "MC4"),
+        ItemEstoque("e6", "Disjuntor bipolar 40 A", "un", 0.0),
+        ItemEstoque("e1", "Microinversor Hoymiles HMS-2000-4T", "un", 3.0),
+        ItemEstoque("e2", "Módulo Trina Vertex N 710 W", "un", 24.0),
     )
 }
 

@@ -535,6 +535,8 @@ fun ConteudoConclusao(estado: ExecucaoEstado, acoes: AcoesExecucao, agora: Local
             }
         }
 
+        ResumoMateriais(ordem) { passos.indexOf(Passo.Materiais).takeIf { it >= 0 }?.let(acoes.aoIrPara) }
+
         BlocoVisitaDeVolta(ordem, form, estado.tecnicos, agora, acoes)
 
         Text("Como terminou", style = MaterialTheme.typography.titleMedium)

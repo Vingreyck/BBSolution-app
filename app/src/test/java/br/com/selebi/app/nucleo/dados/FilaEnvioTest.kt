@@ -442,4 +442,88 @@ class FilaEnvioTest {
         assertEquals(ResultadoEnvio.TUDO_ENVIADO, fila.enviar("u2"))
         assertTrue(api.chamadas.isEmpty())
     }
+
+    // --- estoque (21/12/2026) -----------------------------------------------------
+
+    private fun material(acao: String, itemId: String = "e1", quantidade: Double = 2.0, materialId: String? = null) = PendenteEntidade(
+        idCliente = UUID.randomUUID().toString(),
+        ordemId = "os1",
+        usuarioId = "u1",
+        tipo = TipoPendente.MATERIAL,
+        corpoJson = json.encodeToString(
+            MaterialNaFila.serializer(),
+            MaterialNaFila(acao, itemId, "Microinversor", "un", quantidade, materialId = materialId),
+        ),
+        criadoEm = relogio++,
+    )
+
+    @Test
+    fun `material sem sinal vale na hora, sobrevive a sincronizacao e sobe com o idCliente`() = runBlocking {
+        copia.gravarTodas(listOf(dto()))
+        val m = material("registrar")
+        fila.enfileirar(m)
+        val local = ordem().materiais.single()
+        assertEquals(2.0, local.quantidade, 0.0)
+        assertTrue("registrado aqui fica marcado como esperando sinal", local.pendente)
+
+        copia.gravarTodas(listOf(dto()))
+        assertEquals("a lista que chega não apaga o material que não subiu", 1, ordem().materiais.size)
+
+        api.aoRegistrarMaterial = { _, pedido ->
+            br.com.selebi.app.nucleo.rede.MaterialResposta(
+                dto(versao = "2026-09-25T13:00:00.000Z").copy(
+                    materiais = listOf(br.com.selebi.app.nucleo.rede.MaterialDto("srv1", pedido.itemId, "Microinversor", "un", pedido.quantidade)),
+                ),
+            )
+        }
+        assertEquals(ResultadoEnvio.TUDO_ENVIADO, fila.enviar("u1"))
+        assertEquals(m.idCliente, api.materiaisRecebidos.single().idCliente)
+        val final = ordem().materiais.single()
+        assertEquals("srv1", final.id)
+        assertFalse(final.pendente)
+    }
+
+    @Test
+    fun `corrigir e remover mexem no material do servidor na copia local`() = runBlocking {
+        copia.gravarTodas(
+            listOf(dto().copy(materiais = listOf(br.com.selebi.app.nucleo.rede.MaterialDto("srv1", "e1", "Microinversor", "un", 2.0)))),
+        )
+        fila.enfileirar(material("corrigir", quantidade = 3.0, materialId = "srv1"))
+        assertEquals(3.0, ordem().materiais.single().quantidade, 0.0)
+        fila.enfileirar(material("remover", materialId = "srv1"))
+        assertTrue(ordem().materiais.isEmpty())
+    }
+
+    @Test
+    fun `descartar o material que nao subiu tira da copia local`() = runBlocking {
+        copia.gravarTodas(listOf(dto()))
+        val m = material("registrar")
+        fila.enfileirar(m)
+        fila.descartar(m.idCliente)
+        assertTrue(ordem().materiais.isEmpty())
+        assertTrue(banco.pendentes().todos().isEmpty())
+    }
+
+    @Test
+    fun `contagem sobe sem ser de OS e vira aviso`() = runBlocking {
+        copia.gravarTodas(listOf(dto()))
+        val id = UUID.randomUUID().toString()
+        fila.enfileirar(
+            PendenteEntidade(
+                idCliente = id,
+                ordemId = "",
+                usuarioId = "u1",
+                tipo = TipoPendente.CONTAGEM,
+                corpoJson = json.encodeToString(
+                    br.com.selebi.app.nucleo.rede.ContagemPedido.serializer(),
+                    br.com.selebi.app.nucleo.rede.ContagemPedido(id, listOf(br.com.selebi.app.nucleo.rede.LinhaContagemDto("e1", 5.0))),
+                ),
+                criadoEm = relogio++,
+            ),
+        )
+        assertEquals(ResultadoEnvio.TUDO_ENVIADO, fila.enviar("u1"))
+        assertEquals(id, api.contagensRecebidas.single().idCliente)
+        assertNotNull("a OS não é tocada pela contagem", banco.ordens().buscar("os1"))
+        assertTrue(banco.pendentes().todos().isEmpty())
+    }
 }

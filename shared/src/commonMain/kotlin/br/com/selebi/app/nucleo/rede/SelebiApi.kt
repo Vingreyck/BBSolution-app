@@ -89,4 +89,20 @@ interface SelebiApi {
     suspend fun alterarMembro(id: String, pedido: AlterarMembroPedido)
 
     suspend fun redefinirSenha(id: String): SenhaProvisoriaResposta
+
+    // Estoque (servidor de 21/12/2026). Com corpo padrão: a API falsa dos testes não precisa de todas.
+
+    /** Os itens do estoque, para achar o material e para a contagem. */
+    suspend fun estoque(): EstoqueResposta = error("estoque não implementado")
+
+    /** Material usado na OS: desconta do estoque na hora. */
+    suspend fun registrarMaterial(id: String, pedido: MaterialPedido): MaterialResposta = error("material não implementado")
+
+    suspend fun corrigirMaterial(id: String, materialId: String, pedido: MaterialCorrecaoPedido): OrdemTalvezResposta =
+        error("material não implementado")
+
+    suspend fun removerMaterial(id: String, materialId: String): OrdemTalvezResposta = error("material não implementado")
+
+    /** A contagem de inventário: o saldo de cada item contado vira o número contado. */
+    suspend fun contagem(pedido: ContagemPedido): ContagemResposta = error("contagem não implementada")
 }

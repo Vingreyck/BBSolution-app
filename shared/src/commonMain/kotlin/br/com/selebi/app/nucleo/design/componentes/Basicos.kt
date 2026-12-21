@@ -171,6 +171,7 @@ fun corDoPapel(papel: Papel): Color = when (papel) {
     Papel.ENGENHEIRO -> SelebiTema.cores.info
     Papel.TECNICO -> SelebiTema.cores.sucesso
     Papel.VENDEDOR -> SelebiTema.cores.sucesso
+    Papel.ESTOQUE -> SelebiTema.cores.alerta
     Papel.OUTRO -> MaterialTheme.colorScheme.outline
 }
 

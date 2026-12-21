@@ -1,5 +1,10 @@
 package br.com.selebi.app.funcionalidade.execucao
 
+import br.com.selebi.app.nucleo.dados.EstoqueRepository
+import br.com.selebi.app.nucleo.modelo.ItemEstoque
+import br.com.selebi.app.nucleo.modelo.MaterialPrevisto
+import br.com.selebi.app.nucleo.modelo.MaterialUsado
+import kotlinx.coroutines.flow.flowOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -69,6 +74,8 @@ data class ExecucaoEstado(
     val conclusao: FormConclusao = FormConclusao(),
     /** Os técnicos que podem ser escolhidos para a visita de volta. */
     val tecnicos: List<Pessoa> = emptyList(),
+    /** O estoque, para achar o material usado (a última lista que o celular viu). */
+    val estoque: List<ItemEstoque> = emptyList(),
 ) {
     val passos: List<Passo> get() = ordem?.let(Roteiro::passos).orEmpty()
     val passoAtual: Passo? get() = passos.getOrNull(passo)
@@ -91,6 +98,7 @@ class ExecucaoViewModel(
     sessao: SessaoRepository,
     conectividade: Conectividade,
     val miniaturas: Miniaturas,
+    private val estoqueRepo: EstoqueRepository? = null,
 ) : ViewModel() {
 
     val ordemId: String = rota.id
@@ -124,10 +132,13 @@ class ExecucaoViewModel(
         salvo.getStateFlow(CHAVE_PASSO, -1),
         combine(execucao.envios(ordemId), execucao.avisos(ordemId), execucao.espera()) { e, a, x -> Triple(e, a, x) },
         combine(conectividade.online, usuario) { o, u -> o to u },
-        combine(ocupado, preparandoFoto, salvo.getStateFlow(CHAVE_CONCLUIDA, false), conclusao, ordens.tecnicos) { o, f, c, form, tec ->
-            Local(o, f, c, form, tec)
-        },
-    ) { ordem, passo, (envios, avisos, espera), (online, u), local ->
+        combine(
+            combine(ocupado, preparandoFoto, salvo.getStateFlow(CHAVE_CONCLUIDA, false), conclusao, ordens.tecnicos) { o, f, c, form, tec ->
+                Local(o, f, c, form, tec)
+            },
+            estoqueRepo?.itens ?: flowOf(emptyList()),
+        ) { l, itens -> l to itens },
+    ) { ordem, passo, (envios, avisos, espera), (online, u), (local, itensEstoque) ->
         val total = ordem?.let { Roteiro.passos(it).size } ?: 1
         ExecucaoEstado(
             carregado = true,
@@ -143,6 +154,7 @@ class ExecucaoViewModel(
             concluidaAqui = local.concluida,
             conclusao = local.form,
             tecnicos = local.tecnicos,
+            estoque = itensEstoque,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExecucaoEstado())
 
@@ -158,6 +170,8 @@ class ExecucaoViewModel(
         viewModelScope.launch { ordens.atualizar(ordemId) }
         // A lista de quem pode voltar numa visita de volta: com sinal agora, já fica no celular.
         viewModelScope.launch { ordens.atualizarTecnicos() }
+        // O estoque do site: item cadastrado lá aparece aqui ao abrir a OS.
+        viewModelScope.launch { estoqueRepo?.atualizar() }
     }
 
     // --- navegação -----------------------------------------------------------
@@ -298,6 +312,29 @@ class ExecucaoViewModel(
                 eventos.send(EventoExecucao.Mensagem("Nota guardada. O escritório vê assim que subir."))
             }
         }
+    }
+
+    // --- materiais -----------------------------------------------------------
+
+    fun registrarMaterial(item: ItemEstoque, quantidade: Double) = executar { o ->
+        estoqueRepo?.registrar(o, item, quantidade) ?: "O estoque não está disponível."
+    }
+
+    fun confirmarPrevisto(previsto: MaterialPrevisto, quantidade: Double) = executar { o ->
+        estoqueRepo?.confirmarPrevisto(o, previsto, quantidade) ?: "O estoque não está disponível."
+    }
+
+    fun confirmarTodosPrevistos() = executar { o -> estoqueRepo?.confirmarTodos(o) ?: "O estoque não está disponível." }
+
+    fun corrigirMaterial(material: MaterialUsado, quantidade: Double) = executar { o ->
+        estoqueRepo?.corrigir(o, material, quantidade) ?: "O estoque não está disponível."
+    }
+
+    fun removerMaterial(material: MaterialUsado) = executar { o -> estoqueRepo?.remover(o, material) ?: "O estoque não está disponível." }
+
+    fun atualizarEstoque() = viewModelScope.launch {
+        val ok = estoqueRepo?.atualizar() == true
+        if (!ok) eventos.send(EventoExecucao.Mensagem("Sem sinal: a lista do estoque é a última que o celular viu."))
     }
 
     fun descartar(envioId: String) = viewModelScope.launch { execucao.descartar(envioId) }

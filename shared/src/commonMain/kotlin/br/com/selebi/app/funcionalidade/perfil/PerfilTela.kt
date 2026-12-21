@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Password
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -103,7 +104,11 @@ class PerfilViewModel(private val sessao: SessaoRepository, fila: FilaEnvio) : V
 data class EstadoExclusao(val enviando: Boolean = false, val erro: String? = null)
 
 @Composable
-fun PerfilTela(aoTrocarSenha: () -> Unit, vm: PerfilViewModel = vmDoNucleo { PerfilViewModel(it.sessao, it.fila) }) {
+fun PerfilTela(
+    aoTrocarSenha: () -> Unit,
+    aoContarEstoque: (() -> Unit)? = null,
+    vm: PerfilViewModel = vmDoNucleo { PerfilViewModel(it.sessao, it.fila) },
+) {
     val usuario by vm.usuario.collectAsStateWithLifecycle()
     val pendentes by vm.enviosPendentes.collectAsStateWithLifecycle()
     val exclusao by vm.exclusao.collectAsStateWithLifecycle()
@@ -111,6 +116,7 @@ fun PerfilTela(aoTrocarSenha: () -> Unit, vm: PerfilViewModel = vmDoNucleo { Per
         PerfilConteudo(
             usuario = it,
             aoTrocarSenha = aoTrocarSenha,
+            aoContarEstoque = aoContarEstoque,
             aoSair = vm::sair,
             enviosPendentes = pendentes,
             exclusao = exclusao,
@@ -126,6 +132,7 @@ fun PerfilConteudo(
     usuario: Usuario,
     aoTrocarSenha: () -> Unit,
     aoSair: () -> Unit,
+    aoContarEstoque: (() -> Unit)? = null,
     enviosPendentes: Int = 0,
     exclusao: EstadoExclusao = EstadoExclusao(),
     aoExcluir: (senha: String) -> Unit = {},
@@ -160,6 +167,11 @@ fun PerfilConteudo(
                 ItemDetalhe(Icons.Outlined.Badge, "CPF", usuario.cpf)
                 ItemDetalhe(Icons.Outlined.Email, "E-mail", usuario.email ?: "Não informado")
                 ItemDetalhe(Icons.Outlined.Business, "Empresa", usuario.empresa.nome)
+            }
+            if (aoContarEstoque != null) {
+                BlocoDetalhe("Estoque") {
+                    LinhaAcao(Icons.Outlined.Inventory2, "Contar o estoque da loja", aoContarEstoque)
+                }
             }
             BlocoDetalhe("Conta") {
                 LinhaAcao(Icons.Outlined.Password, "Trocar senha", aoTrocarSenha)

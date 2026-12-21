@@ -77,6 +77,9 @@ import br.com.selebi.app.nucleo.design.tema.SelebiTema
 import br.com.selebi.app.nucleo.modelo.AcaoOs
 import br.com.selebi.app.nucleo.modelo.AnexoOs
 import br.com.selebi.app.nucleo.modelo.ItemChecklist
+import br.com.selebi.app.nucleo.modelo.ItemEstoque
+import br.com.selebi.app.nucleo.modelo.MaterialPrevisto
+import br.com.selebi.app.nucleo.modelo.MaterialUsado
 import br.com.selebi.app.nucleo.modelo.RegrasOs
 import br.com.selebi.app.nucleo.modelo.Resposta
 import br.com.selebi.app.nucleo.modelo.SituacaoEnvio
@@ -132,6 +135,13 @@ class AcoesExecucao(
     val aoCompartilharRelatorio: () -> Unit = {},
     val aoAbrirRelatorio: () -> Unit = {},
     val aoPedirLocalizacao: () -> Unit = {},
+    // Materiais (estoque)
+    val aoRegistrarMaterial: (ItemEstoque, Double) -> Unit = { _, _ -> },
+    val aoConfirmarPrevisto: (MaterialPrevisto, Double) -> Unit = { _, _ -> },
+    val aoConfirmarTodosPrevistos: () -> Unit = {},
+    val aoCorrigirMaterial: (MaterialUsado, Double) -> Unit = { _, _ -> },
+    val aoRemoverMaterial: (MaterialUsado) -> Unit = {},
+    val aoAtualizarEstoque: () -> Unit = {},
 )
 
 /** O que está aberto por cima do passo: folhas, visor, assinatura. */
@@ -143,7 +153,7 @@ fun ExecucaoTela(
     aoFechar: () -> Unit,
     aoVoltarParaLista: () -> Unit,
     vm: ExecucaoViewModel = vmDoNucleo {
-        ExecucaoViewModel(rota, createSavedStateHandle(), it.ordens, it.execucao, it.arquivos, it.sessao, it.conectividade, it.miniaturas)
+        ExecucaoViewModel(rota, createSavedStateHandle(), it.ordens, it.execucao, it.arquivos, it.sessao, it.conectividade, it.miniaturas, it.estoque)
     },
 ) {
     val estado by vm.estado.collectAsStateWithLifecycle()
@@ -253,6 +263,12 @@ fun ExecucaoTela(
         },
         aoAbrirRelatorio = { linkDoRelatorio()?.let { AcoesOs.abrirLink(contexto, it) } },
         aoPedirLocalizacao = { pedirLocalizacao(null) },
+        aoRegistrarMaterial = { item, q -> vm.registrarMaterial(item, q) },
+        aoConfirmarPrevisto = { p, q -> vm.confirmarPrevisto(p, q) },
+        aoConfirmarTodosPrevistos = { vm.confirmarTodosPrevistos() },
+        aoCorrigirMaterial = { m, q -> vm.corrigirMaterial(m, q) },
+        aoRemoverMaterial = { vm.removerMaterial(it) },
+        aoAtualizarEstoque = { vm.atualizarEstoque() },
     )
 
     CompositionLocalProvider(LocalCarregadorMiniatura provides vm.miniaturas) {
@@ -333,6 +349,7 @@ fun ExecucaoConteudo(
                     concluida -> BarraConcluida(acoes)
                     passo is Passo.Chegada -> BarraChegada(estado, acoes)
                     passo is Passo.Item -> ordem.checklist.firstOrNull { it.id == passo.itemId }?.let { BarraItem(estado, it, acoes) }
+                    passo is Passo.Materiais -> BarraMateriais(estado, acoes)
                     passo is Passo.Conclusao -> BarraConclusao(estado, acoes)
                 }
             }
@@ -364,6 +381,7 @@ fun ExecucaoConteudo(
                         is Passo.Item -> ordem.checklist.firstOrNull { it.id == p.itemId }?.let {
                             ConteudoItem(estado, it, acoes) { foto -> fotoAberta = foto }
                         }
+                        Passo.Materiais -> ConteudoMateriais(estado, acoes)
                         Passo.Conclusao -> ConteudoConclusao(estado, acoes, agora)
                         null -> Unit
                     }

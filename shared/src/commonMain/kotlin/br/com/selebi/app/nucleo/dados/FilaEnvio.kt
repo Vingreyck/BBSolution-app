@@ -12,6 +12,9 @@ import br.com.selebi.app.nucleo.banco.SelebiBanco
 import br.com.selebi.app.nucleo.modelo.EsperaEnvio
 import br.com.selebi.app.nucleo.modelo.MotivoEspera
 import br.com.selebi.app.nucleo.rede.AcaoPedido
+import br.com.selebi.app.nucleo.rede.ContagemPedido
+import br.com.selebi.app.nucleo.rede.MaterialCorrecaoPedido
+import br.com.selebi.app.nucleo.rede.MaterialPedido
 import br.com.selebi.app.nucleo.rede.ArquivoEnvio
 import br.com.selebi.app.nucleo.rede.ErroApp
 import br.com.selebi.app.nucleo.rede.ExecutorApi
@@ -119,6 +122,7 @@ class FilaEnvio(
                     p.itemId?.let { copia.recalcular(it) }
                 }
                 TipoPendente.NOTA -> dao.apagarNota(idCliente)
+                TipoPendente.MATERIAL -> copia.esquecerMaterial(p.ordemId, idCliente)
             }
         }
         arquivos.apagar(p.arquivo)
@@ -182,6 +186,36 @@ class FilaEnvio(
             val pedido = json.decodeFromString(NotaPedido.serializer(), p.corpoJson)
             desfecho(p, executor.executar { api.anotar(p.ordemId, pedido) }) { Desfecho.Aceito(it.ordem, emptyList()) }
         }
+        TipoPendente.MATERIAL -> {
+            val m = json.decodeFromString(MaterialNaFila.serializer(), p.corpoJson)
+            when (m.acao) {
+                "registrar" -> desfecho(
+                    p,
+                    executor.executar {
+                        api.registrarMaterial(p.ordemId, MaterialPedido(p.idCliente, m.itemId, m.quantidade, m.observacao))
+                    },
+                ) { Desfecho.Aceito(it.ordem, emptyList()) }
+                "corrigir" -> desfecho(
+                    p,
+                    executor.executar { api.corrigirMaterial(p.ordemId, m.materialId.orEmpty(), MaterialCorrecaoPedido(m.quantidade)) },
+                ) { Desfecho.Aceito(it.ordem, emptyList()) }
+                "remover" -> desfecho(p, executor.executar { api.removerMaterial(p.ordemId, m.materialId.orEmpty()) }) {
+                    Desfecho.Aceito(it.ordem, emptyList())
+                }
+                else -> Desfecho.Recusado("Esta versão do app não sabe enviar isto.")
+            }
+        }
+        TipoPendente.CONTAGEM -> {
+            val pedido = json.decodeFromString(ContagemPedido.serializer(), p.corpoJson)
+            desfecho(p, executor.executar { api.contagem(pedido) }) {
+                val texto = if (it.ajustes == 0) {
+                    "Contagem lançada: o estoque já batia com o que foi contado."
+                } else {
+                    "Contagem lançada: ${it.ajustes} ${if (it.ajustes == 1) "ajuste" else "ajustes"} no saldo."
+                }
+                Desfecho.Aceito(null, listOf(texto))
+            }
+        }
         else -> Desfecho.Recusado("Esta versão do app não sabe enviar isto.")
     }
 
@@ -241,7 +275,10 @@ class FilaEnvio(
                 TipoPendente.ANEXO -> dao.apagarAnexo(p.idCliente)
                 TipoPendente.NOTA -> dao.apagarNota(p.idCliente)
             }
-            if (d.ordem != null) copia.gravarUma(d.ordem) else copia.esquecer(p.ordemId)
+            // A contagem não é de OS: não há cópia para gravar nem esquecer.
+            if (p.tipo != TipoPendente.CONTAGEM) {
+                if (d.ordem != null) copia.gravarUma(d.ordem) else copia.esquecer(p.ordemId)
+            }
         }
         if (d.avisos.isNotEmpty()) {
             val agora = Datas.agoraMs()
@@ -261,6 +298,7 @@ class FilaEnvio(
                 TipoPendente.NOTA -> dao.apagarNota(p.idCliente)
             }
         }
+        if (p.tipo == TipoPendente.CONTAGEM) return
         // A cópia local ainda mostra o que o servidor recusou: volta a ser a dele.
         when (val r = executor.executar { api.ordem(p.ordemId) }) {
             is Resultado.Ok -> copia.gravarUma(r.valor.ordem)

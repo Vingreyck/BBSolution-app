@@ -221,6 +221,10 @@ data class Ordem(
     val historico: List<EventoOs> = emptyList(),
     /** Em ordem de escrita. */
     val notas: List<NotaOs> = emptyList(),
+    /** O material registrado como usado (desconta do estoque). */
+    val materiais: List<MaterialUsado> = emptyList(),
+    /** O material previsto (na instalação, o kit do projeto). */
+    val previstos: List<MaterialPrevisto> = emptyList(),
 ) {
     val aberta: Boolean get() = !status.encerrada
 

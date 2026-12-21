@@ -16,5 +16,5 @@ fun criarBanco(caminho: String): SelebiBanco =
     Room.databaseBuilder<SelebiBanco>(name = caminho)
         .setDriver(BundledSQLiteDriver())
         .setQueryCoroutineContext(Dispatchers.IO)
-        .addMigrations(MIGRACAO_2_3)
+        .addMigrations(MIGRACAO_2_3, MIGRACAO_3_4)
         .build()

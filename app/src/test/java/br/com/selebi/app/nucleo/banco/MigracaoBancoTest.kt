@@ -62,7 +62,7 @@ class MigracaoBancoTest {
         }
 
         val banco = Room.databaseBuilder(contexto, SelebiBanco::class.java, "migracao.db")
-            .addMigrations(MIGRACAO_2_3)
+            .addMigrations(MIGRACAO_2_3, MIGRACAO_3_4)
             .allowMainThreadQueries()
             .build()
         try {
@@ -76,6 +76,54 @@ class MigracaoBancoTest {
                 assertFalse(item.permiteAgendar)
                 assertFalse(item.aceitaVideo)
                 assertFalse(item.agendar)
+            }
+        } finally {
+            banco.close()
+        }
+    }
+
+    @Test
+    fun `da versao 3 para a 4 a OS ganha o material vazio e a fila fica`() {
+        val contexto = RuntimeEnvironment.getApplication()
+        val arquivo = contexto.getDatabasePath("migracao34.db").apply { parentFile?.mkdirs(); delete() }
+
+        val v3 = JSONObject(File("$esquemas/3.json").readText()).getJSONObject("database")
+        SQLiteDatabase.openOrCreateDatabase(arquivo, null).use { db ->
+            val entidades = v3.getJSONArray("entities")
+            for (i in 0 until entidades.length()) {
+                val e = entidades.getJSONObject(i)
+                val tabela = e.getString("tableName")
+                db.execSQL(e.getString("createSql").replace("${'$'}{TABLE_NAME}", tabela))
+                val indices = e.optJSONArray("indices")
+                for (j in 0 until (indices?.length() ?: 0)) {
+                    db.execSQL(indices!!.getJSONObject(j).getString("createSql").replace("${'$'}{TABLE_NAME}", tabela))
+                }
+            }
+            val preparo = v3.getJSONArray("setupQueries")
+            for (i in 0 until preparo.length()) db.execSQL(preparo.getString(i))
+            db.execSQL(
+                "INSERT INTO ordem (id, numero, tipo, status, prioridade, descricao, criadoEm, exigeAssinatura, historicoJson, " +
+                    "cliente_id, cliente_nome) VALUES ('os1', 47, 'instalacao', 'em_andamento', 'normal', 'Instalar', " +
+                    "'2026-12-01T10:00:00Z', 0, '[]', 'c1', 'Cliente')",
+            )
+            db.execSQL(
+                "INSERT INTO pendente (idCliente, ordemId, usuarioId, tipo, corpoJson, criadoEm, tentativas) " +
+                    "VALUES ('p1', 'os1', 'u1', 'nota', '{}', 1000, 0)",
+            )
+            db.version = 3
+        }
+
+        val banco = Room.databaseBuilder(contexto, SelebiBanco::class.java, "migracao34.db")
+            .addMigrations(MIGRACAO_2_3, MIGRACAO_3_4)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            runBlocking {
+                assertEquals("a fila de envio não pode perder nada", listOf("p1"), banco.pendentes().todos().map { it.idCliente })
+                val os = banco.ordens().buscar("os1")!!
+                assertEquals(47, os.ordem.numero)
+                assertEquals("[]", os.ordem.materiaisJson)
+                assertEquals("[]", os.ordem.previstosJson)
             }
         } finally {
             banco.close()

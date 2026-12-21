@@ -10,6 +10,9 @@ import br.com.selebi.app.nucleo.banco.PendenteEntidade
 import br.com.selebi.app.nucleo.banco.SelebiBanco
 import br.com.selebi.app.nucleo.banco.anexosParaEntidade
 import br.com.selebi.app.nucleo.banco.itensParaEntidade
+import br.com.selebi.app.nucleo.banco.materiaisDoTexto
+import br.com.selebi.app.nucleo.banco.materiaisParaTexto
+import br.com.selebi.app.nucleo.rede.MaterialDto
 import br.com.selebi.app.nucleo.banco.notasParaEntidade
 import br.com.selebi.app.nucleo.banco.paraEntidade
 import br.com.selebi.app.nucleo.banco.paraModelo
@@ -32,7 +35,30 @@ object TipoPendente {
     const val RESPOSTA = "resposta"
     const val ANEXO = "anexo"
     const val NOTA = "nota"
+
+    /** Material usado na OS (registrar, corrigir ou tirar) — ver [MaterialNaFila]. */
+    const val MATERIAL = "material"
+
+    /** Contagem de inventário. Não é de OS: `ordemId` vazio. */
+    const val CONTAGEM = "contagem"
 }
+
+/**
+ * O que a fila guarda de um material. `acao`: `registrar` (o `idCliente` da
+ * linha vira o id do material até o servidor responder), `corrigir` ou
+ * `remover` (de um material que já está no servidor).
+ */
+@Serializable
+data class MaterialNaFila(
+    val acao: String,
+    val itemId: String,
+    val nome: String,
+    val unidade: String,
+    val quantidade: Double = 0.0,
+    val observacao: String? = null,
+    /** Em `corrigir` e `remover`: o id do material no servidor. */
+    val materialId: String? = null,
+)
 
 /** O que a fila guarda de uma foto, além do arquivo. */
 @Serializable
@@ -164,7 +190,33 @@ class CopiaLocal(
                     listOf(NotaEntidade(p.idCliente, p.ordemId, pedido.texto, p.usuarioId, null, pedido.criadoEm, pendente = true)),
                 )
             }
+            TipoPendente.MATERIAL -> {
+                val m = json.decodeFromString(MaterialNaFila.serializer(), p.corpoJson)
+                val atual = materiaisDoTexto(dao.materiaisJson(p.ordemId) ?: return)
+                val novo = when (m.acao) {
+                    "registrar" -> atual.filterNot { it.id == p.idCliente } + MaterialDto(
+                        id = p.idCliente,
+                        itemId = m.itemId,
+                        nome = m.nome,
+                        unidade = m.unidade,
+                        quantidade = m.quantidade,
+                        observacao = m.observacao,
+                        registradoPorId = p.usuarioId,
+                        pendente = true,
+                    )
+                    "corrigir" -> atual.map { if (it.id == m.materialId) it.copy(quantidade = m.quantidade, pendente = true) else it }
+                    "remover" -> atual.filterNot { it.id == m.materialId }
+                    else -> atual
+                }
+                dao.mudarMateriais(p.ordemId, materiaisParaTexto(novo))
+            }
         }
+    }
+
+    /** O material registrado aqui e descartado da fila antes de subir: sai da cópia local. */
+    suspend fun esquecerMaterial(ordemId: String, idCliente: String) {
+        val atual = materiaisDoTexto(dao.materiaisJson(ordemId) ?: return)
+        if (atual.any { it.id == idCliente }) dao.mudarMateriais(ordemId, materiaisParaTexto(atual.filterNot { it.id == idCliente }))
     }
 
     /** O item cumprido de novo, depois que uma foto entra ou sai. */

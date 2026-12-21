@@ -2,7 +2,7 @@ package br.com.selebi.app.nucleo.modelo
 
 import kotlinx.datetime.Instant
 
-enum class TipoEnvio { ACAO, RESPOSTA, FOTO, VIDEO, ASSINATURA, NOTA }
+enum class TipoEnvio { ACAO, RESPOSTA, FOTO, VIDEO, ASSINATURA, NOTA, MATERIAL, CONTAGEM }
 
 /**
  * Uma linha da fila de envio, como a tela mostra: o que é, de qual item, e —

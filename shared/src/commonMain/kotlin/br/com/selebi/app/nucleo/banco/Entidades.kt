@@ -53,6 +53,13 @@ data class OrdemEntidade(
     val relatorio: String? = null,
     /** O histórico como veio do servidor, em JSON — só leitura. */
     val historicoJson: String = "[]",
+    /**
+     * O material usado (versão 4), em JSON: o do servidor, com o que o técnico
+     * registrou sem sinal aplicado por cima pela fila (`pendente = true`).
+     */
+    @ColumnInfo(defaultValue = "'[]'") val materiaisJson: String = "[]",
+    /** O material previsto (o kit), em JSON — só leitura. */
+    @ColumnInfo(defaultValue = "'[]'") val previstosJson: String = "[]",
 )
 
 data class ClienteEmbutido(

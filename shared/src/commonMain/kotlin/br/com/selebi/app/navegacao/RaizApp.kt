@@ -13,10 +13,12 @@ import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +53,7 @@ import br.com.selebi.app.funcionalidade.acesso.TrocarSenhaTela
 import br.com.selebi.app.funcionalidade.campo.EmCampoTela
 import br.com.selebi.app.funcionalidade.agenda.AgendaTela
 import br.com.selebi.app.funcionalidade.equipe.EquipeTela
+import br.com.selebi.app.funcionalidade.estoque.ContagemTela
 import br.com.selebi.app.funcionalidade.execucao.ExecucaoTela
 import br.com.selebi.app.funcionalidade.ordens.OrdemDetalheTela
 import br.com.selebi.app.funcionalidade.ordens.OrdensTela
@@ -59,6 +62,7 @@ import br.com.selebi.app.nucleo.LocalNucleo
 import br.com.selebi.app.nucleo.Nucleo
 import br.com.selebi.app.nucleo.dados.EstadoSessao
 import br.com.selebi.app.nucleo.design.tema.SelebiTema
+import br.com.selebi.app.nucleo.modelo.Papel
 import br.com.selebi.app.nucleo.modelo.Permissao
 import br.com.selebi.app.nucleo.modelo.Usuario
 
@@ -136,6 +140,8 @@ enum class Destino(
     AGENDA(RotaAgenda, "Agenda", Icons.Outlined.CalendarMonth, Icons.Filled.CalendarMonth),
     CAMPO(RotaCampo, "Em campo", Icons.Outlined.Map, Icons.Filled.Map, Permissao.VER_TODAS_OS),
     EQUIPE(RotaEquipe, "Equipe", Icons.Outlined.Groups, Icons.Filled.Groups, Permissao.GERIR_EQUIPE),
+    /** Só para o papel estoque, que não tem OS: a contagem é a tela principal dele. */
+    ESTOQUE(RotaContagem, "Contagem", Icons.Outlined.Inventory2, Icons.Filled.Inventory2, Permissao.CONTAR_ESTOQUE),
     PERFIL(RotaPerfil, "Perfil", Icons.Outlined.AccountCircle, Icons.Filled.AccountCircle),
 }
 
@@ -152,7 +158,17 @@ private fun NavegacaoPrincipal(usuario: Usuario) {
         }
     }
     val destinos = remember(usuario.permissoes) {
-        Destino.entries.filter { it.permissao == null || usuario.pode(it.permissao) }
+        // O papel estoque não tem OS: vê a contagem e o perfil. Os outros com
+        // permissão de contar (o adm) chegam à contagem pelo Perfil — a barra de
+        // baixo não cabe seis abas numa tela de 320 dp.
+        val soEstoque = usuario.papel == Papel.ESTOQUE
+        Destino.entries.filter { d ->
+            when {
+                soEstoque -> d == Destino.ESTOQUE || d == Destino.PERFIL
+                d == Destino.ESTOQUE -> false
+                else -> d.permissao == null || usuario.pode(d.permissao)
+            }
+        }
     }
     val entrada by nav.currentBackStackEntryAsState()
     val atual = entrada?.destination
@@ -180,7 +196,7 @@ private fun NavegacaoPrincipal(usuario: Usuario) {
     ) { espaco ->
         NavHost(
             nav,
-            startDestination = RotaOrdens,
+            startDestination = if (usuario.papel == Papel.ESTOQUE) RotaContagem else RotaOrdens,
             modifier = Modifier.padding(espaco).consumeWindowInsets(espaco),
         ) {
             composable<RotaOrdens> {
@@ -196,7 +212,21 @@ private fun NavegacaoPrincipal(usuario: Usuario) {
             if (usuario.pode(Permissao.GERIR_EQUIPE)) {
                 composable<RotaEquipe> { EquipeTela() }
             }
-            composable<RotaPerfil> { PerfilTela(aoTrocarSenha = { nav.navigate(RotaTrocarSenha) }) }
+            composable<RotaPerfil> {
+                PerfilTela(
+                    aoTrocarSenha = { nav.navigate(RotaTrocarSenha) },
+                    aoContarEstoque = if (usuario.pode(Permissao.CONTAR_ESTOQUE) && usuario.papel != Papel.ESTOQUE) {
+                        { nav.navigate(RotaContagem) }
+                    } else {
+                        null
+                    },
+                )
+            }
+            if (usuario.pode(Permissao.CONTAR_ESTOQUE)) {
+                composable<RotaContagem> {
+                    ContagemTela(aoVoltar = if (usuario.papel == Papel.ESTOQUE) null else { { nav.popBackStack() } })
+                }
+            }
             composable<RotaOrdem> { entrada ->
                 OrdemDetalheTela(
                     id = entrada.toRoute<RotaOrdem>().id,

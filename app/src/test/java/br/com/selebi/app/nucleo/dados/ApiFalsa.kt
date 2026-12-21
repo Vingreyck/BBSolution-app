@@ -108,4 +108,20 @@ internal class ApiFalsa : SelebiApi {
     override suspend fun recusar(id: String): Unit = error("")
     override suspend fun alterarMembro(id: String, pedido: AlterarMembroPedido): Unit = error("")
     override suspend fun redefinirSenha(id: String): SenhaProvisoriaResposta = error("")
+
+    // Estoque
+    var aoRegistrarMaterial: (String, br.com.selebi.app.nucleo.rede.MaterialPedido) -> br.com.selebi.app.nucleo.rede.MaterialResposta =
+        { _, _ -> error("material não esperado") }
+    val materiaisRecebidos = mutableListOf<br.com.selebi.app.nucleo.rede.MaterialPedido>()
+    override suspend fun registrarMaterial(id: String, pedido: br.com.selebi.app.nucleo.rede.MaterialPedido): br.com.selebi.app.nucleo.rede.MaterialResposta {
+        chamadas += "material:${pedido.itemId}"
+        materiaisRecebidos += pedido
+        return aoRegistrarMaterial(id, pedido)
+    }
+    val contagensRecebidas = mutableListOf<br.com.selebi.app.nucleo.rede.ContagemPedido>()
+    override suspend fun contagem(pedido: br.com.selebi.app.nucleo.rede.ContagemPedido): br.com.selebi.app.nucleo.rede.ContagemResposta {
+        chamadas += "contagem"
+        contagensRecebidas += pedido
+        return br.com.selebi.app.nucleo.rede.ContagemResposta("ct1", pedido.linhas.size, 1)
+    }
 }

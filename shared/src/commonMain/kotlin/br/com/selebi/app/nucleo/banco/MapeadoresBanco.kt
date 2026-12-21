@@ -14,7 +14,11 @@ import br.com.selebi.app.nucleo.modelo.StatusOs
 import br.com.selebi.app.nucleo.modelo.TipoOs
 import br.com.selebi.app.nucleo.modelo.TipoResposta
 import br.com.selebi.app.nucleo.modelo.UsinaResumo
+import br.com.selebi.app.nucleo.modelo.MaterialPrevisto
+import br.com.selebi.app.nucleo.modelo.MaterialUsado
 import br.com.selebi.app.nucleo.rede.EventoDto
+import br.com.selebi.app.nucleo.rede.MaterialDto
+import br.com.selebi.app.nucleo.rede.PrevistoDto
 import br.com.selebi.app.nucleo.rede.OrdemDto
 import br.com.selebi.app.nucleo.rede.opcoesDoTexto
 import br.com.selebi.app.nucleo.rede.opcoesParaTexto
@@ -27,6 +31,17 @@ import kotlinx.datetime.Instant
 /** O histórico viaja e fica guardado em JSON; campo novo do servidor não quebra a leitura. */
 private val jsonHistorico = Json { ignoreUnknownKeys = true }
 private val listaDeEventos = ListSerializer(EventoDto.serializer())
+private val listaDeMateriais = ListSerializer(MaterialDto.serializer())
+private val listaDePrevistos = ListSerializer(PrevistoDto.serializer())
+
+/** O material da OS em JSON (o mesmo formato do servidor), lido sem derrubar nada. */
+fun materiaisDoTexto(texto: String): List<MaterialDto> =
+    runCatching { jsonHistorico.decodeFromString(listaDeMateriais, texto) }.getOrDefault(emptyList())
+
+fun materiaisParaTexto(lista: List<MaterialDto>): String = jsonHistorico.encodeToString(listaDeMateriais, lista)
+
+private fun previstosDoTexto(texto: String): List<PrevistoDto> =
+    runCatching { jsonHistorico.decodeFromString(listaDePrevistos, texto) }.getOrDefault(emptyList())
 
 fun OrdemDto.paraEntidade(): OrdemEntidade = OrdemEntidade(
     id = id,
@@ -61,6 +76,8 @@ fun OrdemDto.paraEntidade(): OrdemEntidade = OrdemEntidade(
     atualizadoEm = atualizadoEm,
     relatorio = relatorio,
     historicoJson = jsonHistorico.encodeToString(listaDeEventos, historico),
+    materiaisJson = materiaisParaTexto(materiais),
+    previstosJson = jsonHistorico.encodeToString(listaDePrevistos, materiaisPrevistos),
 )
 
 fun OrdemDto.itensParaEntidade(): List<ChecklistItemEntidade> = checklist.map {
@@ -212,5 +229,9 @@ fun OrdemComChecklist.paraModelo(): Ordem = with(ordem) {
                 pendente = it.pendente,
             )
         },
+        materiais = materiaisDoTexto(materiaisJson).map {
+            MaterialUsado(it.id, it.itemId, it.nome, it.unidade, it.quantidade, it.observacao, it.pendente)
+        },
+        previstos = previstosDoTexto(previstosJson).map { MaterialPrevisto(it.id, it.itemId, it.nome, it.unidade, it.quantidade) },
     )
 }

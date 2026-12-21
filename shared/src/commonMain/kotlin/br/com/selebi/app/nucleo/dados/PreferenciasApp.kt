@@ -32,6 +32,31 @@ class PreferenciasApp(private val preferencias: DataStore<Preferences>) {
         val ultimoCpf = stringPreferencesKey("ultimo_cpf")
         val sincronizadoEm = longPreferencesKey("sincronizado_em")
         val tecnicos = stringPreferencesKey("tecnicos")
+        val estoque = stringPreferencesKey("estoque")
+        val estoqueEm = longPreferencesKey("estoque_em")
+        val contagem = stringPreferencesKey("contagem")
+    }
+
+    /**
+     * A lista do estoque, em JSON (o mesmo da API): vale sem sinal, para o
+     * técnico achar o material no telhado. Atualizada a cada sincronização.
+     */
+    val estoque: Flow<String?> = preferencias.data.map { it[Chaves.estoque] }
+
+    val estoqueEm: Flow<Instant?> = preferencias.data.map { p -> p[Chaves.estoqueEm]?.let(Instant::fromEpochMilliseconds) }
+
+    suspend fun guardarEstoque(json: String, em: Instant) {
+        preferencias.edit {
+            it[Chaves.estoque] = json
+            it[Chaves.estoqueEm] = em.toEpochMilliseconds()
+        }
+    }
+
+    /** A contagem de inventário pela metade: fechar o app não perde o que foi contado. */
+    val contagem: Flow<String?> = preferencias.data.map { it[Chaves.contagem] }
+
+    suspend fun guardarContagem(json: String?) {
+        preferencias.edit { if (json == null) it.remove(Chaves.contagem) else it[Chaves.contagem] = json }
     }
 
     val empresa: Flow<EmpresaLembrada?> = preferencias.data.map { p ->
@@ -97,6 +122,9 @@ class PreferenciasApp(private val preferencias: DataStore<Preferences>) {
         preferencias.edit {
             it.remove(Chaves.sincronizadoEm)
             it.remove(Chaves.tecnicos)
+            it.remove(Chaves.estoque)
+            it.remove(Chaves.estoqueEm)
+            it.remove(Chaves.contagem)
         }
     }
 }

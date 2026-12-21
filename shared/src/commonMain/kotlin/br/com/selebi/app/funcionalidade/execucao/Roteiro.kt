@@ -6,6 +6,7 @@ import br.com.selebi.app.nucleo.modelo.EsperaEnvio
 import br.com.selebi.app.nucleo.modelo.ItemChecklist
 import br.com.selebi.app.nucleo.modelo.MotivoEspera
 import br.com.selebi.app.nucleo.modelo.Ordem
+import br.com.selebi.app.nucleo.modelo.RegrasEstoque
 import br.com.selebi.app.nucleo.modelo.StatusOs
 import br.com.selebi.app.nucleo.modelo.TipoEnvio
 
@@ -34,6 +35,11 @@ sealed interface Passo {
         override val chave = "item-$itemId"
     }
 
+    /** O material usado (e o previsto, na instalação). Não trava nada: é registro. */
+    data object Materiais : Passo {
+        override val chave = "materiais"
+    }
+
     data object Conclusao : Passo {
         override val chave = "conclusao"
     }
@@ -44,6 +50,7 @@ object Roteiro {
     fun passos(ordem: Ordem): List<Passo> = buildList {
         add(Passo.Chegada)
         ordem.checklist.forEachIndexed { i, item -> add(Passo.Item(item.id, i + 1, ordem.checklist.size)) }
+        if (RegrasEstoque.temPasso(ordem)) add(Passo.Materiais)
         add(Passo.Conclusao)
     }
 
@@ -100,6 +107,7 @@ object Roteiro {
     /** "Item 5 de 17 · Padrão de entrada". */
     fun rotulo(passo: Passo, ordem: Ordem): String = when (passo) {
         Passo.Chegada -> "Chegada"
+        Passo.Materiais -> "Materiais"
         Passo.Conclusao -> "Revisão e conclusão"
         is Passo.Item -> {
             val secao = ordem.checklist.firstOrNull { it.id == passo.itemId }?.secao
@@ -155,6 +163,8 @@ object Roteiro {
             TipoEnvio.VIDEO -> "Vídeo" + (item?.let { " · $it" } ?: "")
             TipoEnvio.ASSINATURA -> "Assinatura do cliente"
             TipoEnvio.NOTA -> "Nota para o escritório"
+            TipoEnvio.MATERIAL -> "Material usado"
+            TipoEnvio.CONTAGEM -> "Contagem do estoque"
         }
     }
 

@@ -1,5 +1,11 @@
 package br.com.selebi.app
 
+import br.com.selebi.app.funcionalidade.execucao.Roteiro
+import br.com.selebi.app.funcionalidade.execucao.Passo
+import br.com.selebi.app.nucleo.dados.LinhaContada
+import br.com.selebi.app.nucleo.dados.ContagemGuardada
+import br.com.selebi.app.funcionalidade.estoque.EstadoContagem
+import br.com.selebi.app.funcionalidade.estoque.ContagemConteudo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
@@ -342,7 +348,7 @@ open class TelasCapturaTest {
     @Config(qualifiers = "w411dp-h1600dp-xhdpi")
     fun execucaoConclusao() = capturar("68-execucao-conclusao") {
         val ordem = AmostrasExecucao.instalacaoParaConcluir()
-        Wizard(execucao(ordem, ordem.checklist.size + 1))
+        Wizard(execucao(ordem, Roteiro.passos(ordem).lastIndex))
     }
 
     @Test
@@ -411,7 +417,7 @@ open class TelasCapturaTest {
         val deixados = setOf("v10", "v14", "v15")
         val ordem = base.copy(checklist = base.checklist.map { if (it.id in deixados) it.copy(agendar = true, concluido = true) else it })
         Wizard(
-            execucao(ordem, ordem.checklist.size + 1, tecnicos = listOf(Pessoa("u2", "Diego Andrade"), Pessoa("u3", "Rafael Oliveira"), Pessoa("u4", "Tiago Matos")))
+            execucao(ordem, Roteiro.passos(ordem).lastIndex, tecnicos = listOf(Pessoa("u2", "Diego Andrade"), Pessoa("u3", "Rafael Oliveira"), Pessoa("u4", "Tiago Matos")))
                 .copy(conclusao = FormConclusao(tecnicoId = "u3", dia = Amostras.agora.date.plusDays(2).toString())),
         )
     }
@@ -492,5 +498,37 @@ open class TelasCapturaTest {
     @Test
     fun perfil() = capturar("50-perfil") {
         NaCasca(Destino.PERFIL) { PerfilConteudo(Amostras.usuario, {}, {}) }
+    }
+
+    // --- estoque (21/12/2026) -------------------------------------------------
+
+    /** O passo "Materiais" da instalação: o kit previsto, parte confirmada, um esperando sinal. */
+    @Test
+    @Config(qualifiers = "w411dp-h1600dp-xhdpi")
+    fun execucaoMateriais() = capturar("82-execucao-materiais") {
+        val ordem = AmostrasExecucao.instalacaoComMateriais()
+        Wizard(execucao(ordem, Roteiro.passos(ordem).indexOf(Passo.Materiais)).copy(estoque = AmostrasExecucao.estoque()))
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h1600dp-xhdpi")
+    fun execucaoConclusaoComMateriais() = capturar("83-execucao-conclusao-materiais") {
+        val ordem = AmostrasExecucao.instalacaoComMateriais()
+        Wizard(execucao(ordem, Roteiro.passos(ordem).lastIndex))
+    }
+
+    @Test
+    fun contagemEstoque() = capturar("84-contagem-estoque") {
+        val itens = AmostrasExecucao.estoque()
+        ContagemConteudo(
+            EstadoContagem(
+                carregado = true,
+                itens = itens,
+                contagem = ContagemGuardada(
+                    "c1",
+                    listOf(LinhaContada("e3", "50"), LinhaContada("e4", "165"), LinhaContada("e6", "2", ean = "7896543210982")),
+                ),
+            ),
+        )
     }
 }

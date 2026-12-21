@@ -14,6 +14,7 @@ import br.com.selebi.app.nucleo.dados.CofreSessao
 import br.com.selebi.app.nucleo.dados.Conectividade
 import br.com.selebi.app.nucleo.dados.CopiaLocal
 import br.com.selebi.app.nucleo.dados.EquipeRepository
+import br.com.selebi.app.nucleo.dados.EstoqueRepository
 import br.com.selebi.app.nucleo.dados.ExecucaoRepository
 import br.com.selebi.app.nucleo.dados.FilaEnvio
 import br.com.selebi.app.nucleo.dados.Localizacao
@@ -93,6 +94,7 @@ class Nucleo(
     )
     val push = AvisosPush(this.api, executor, ordens, sessao.estado, escopo)
     val equipe = EquipeRepository(this.api, executor)
+    val estoque = EstoqueRepository(this.api, executor, preferencias, fila, sessao, json)
     val campo = CampoRepository(this.api, executor, json)
     val miniaturas = Miniaturas(this.api, arquivos)
 

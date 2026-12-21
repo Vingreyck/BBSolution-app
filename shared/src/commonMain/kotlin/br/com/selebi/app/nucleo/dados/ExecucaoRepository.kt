@@ -322,6 +322,8 @@ class ExecucaoRepository(
             TipoPendente.ACAO -> TipoEnvio.ACAO
             TipoPendente.RESPOSTA -> TipoEnvio.RESPOSTA
             TipoPendente.NOTA -> TipoEnvio.NOTA
+            TipoPendente.MATERIAL -> TipoEnvio.MATERIAL
+            TipoPendente.CONTAGEM -> TipoEnvio.CONTAGEM
             else -> when {
                 p.itemId == null && p.arquivo?.endsWith(".png") == true -> TipoEnvio.ASSINATURA
                 p.arquivo?.let { it.endsWith(".mp4") || it.endsWith(".mov") } == true -> TipoEnvio.VIDEO

@@ -85,6 +85,12 @@ interface OrdemDao {
 
     // --- o que o técnico fez e ainda não voltou do servidor ---------------
 
+    @Query("SELECT materiaisJson FROM ordem WHERE id = :id")
+    suspend fun materiaisJson(id: String): String?
+
+    @Query("UPDATE ordem SET materiaisJson = :json WHERE id = :id")
+    suspend fun mudarMateriais(id: String, json: String)
+
     @Query("UPDATE ordem SET status = :status WHERE id = :id")
     suspend fun mudarStatus(id: String, status: String)
 

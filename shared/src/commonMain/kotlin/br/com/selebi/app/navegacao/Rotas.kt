@@ -43,3 +43,7 @@ data class RotaExecucao(val id: String, val itemId: String? = null)
 
 @Serializable
 data object RotaTrocarSenha
+
+/** Contagem de inventário do estoque (adm e estoque). */
+@Serializable
+data object RotaContagem

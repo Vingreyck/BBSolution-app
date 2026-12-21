@@ -18,6 +18,7 @@ import androidx.room.RoomDatabaseConstructor
  * partir dos esquemas em `shared/schemas` — ver `MigracoesBanco.kt`.
  *
  * Versão 3: observação obrigatória, vídeo e "agendar" nos itens do checklist.
+ * Versão 4: o material usado e o previsto da OS (estoque).
  */
 @Database(
     entities = [
@@ -29,7 +30,7 @@ import androidx.room.RoomDatabaseConstructor
         AvisoEntidade::class,
         PosicaoEntidade::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 @ConstructedBy(SelebiBancoConstrutor::class)

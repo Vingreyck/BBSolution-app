@@ -174,6 +174,79 @@ data class OrdemDto(
     val relatorio: String? = null,
     val historico: List<EventoDto> = emptyList(),
     val notas: List<NotaDto> = emptyList(),
+    /** Estoque (servidor de 21/12/2026). Servidor antigo não manda: lista vazia. */
+    val materiais: List<MaterialDto> = emptyList(),
+    val materiaisPrevistos: List<PrevistoDto> = emptyList(),
+)
+
+@Serializable
+data class MaterialDto(
+    val id: String,
+    val itemId: String,
+    val nome: String,
+    val unidade: String = "un",
+    val quantidade: Double,
+    val observacao: String? = null,
+    val registradoPorId: String? = null,
+    val registradoPor: String? = null,
+    val registradoEm: String? = null,
+    /** Só no celular: registrado aqui e esperando sinal. */
+    val pendente: Boolean = false,
+)
+
+@Serializable
+data class PrevistoDto(
+    val id: String,
+    val itemId: String? = null,
+    val nome: String,
+    val unidade: String = "un",
+    val quantidade: Double,
+    val origem: String = "kit",
+)
+
+@Serializable
+data class ItemEstoqueDto(
+    val id: String,
+    val nome: String,
+    val unidade: String = "un",
+    val saldo: Double = 0.0,
+    val codigo: String? = null,
+    val ean: String? = null,
+)
+
+@Serializable
+data class EstoqueResposta(val itens: List<ItemEstoqueDto> = emptyList(), val geradoEm: String? = null)
+
+@Serializable
+data class MaterialPedido(
+    val idCliente: String,
+    val itemId: String,
+    val quantidade: Double,
+    val observacao: String? = null,
+)
+
+@Serializable
+data class MaterialCorrecaoPedido(val quantidade: Double)
+
+@Serializable
+data class MaterialResposta(val ordem: OrdemDto? = null, val materialId: String? = null, val repetida: Boolean = false)
+
+@Serializable
+data class LinhaContagemDto(val itemId: String, val contado: Double, val ean: String? = null)
+
+@Serializable
+data class ContagemPedido(
+    val idCliente: String,
+    val linhas: List<LinhaContagemDto>,
+    val observacao: String? = null,
+)
+
+@Serializable
+data class ContagemResposta(
+    val contagemId: String? = null,
+    val itens: Int = 0,
+    val ajustes: Int = 0,
+    val repetida: Boolean = false,
 )
 
 @Serializable

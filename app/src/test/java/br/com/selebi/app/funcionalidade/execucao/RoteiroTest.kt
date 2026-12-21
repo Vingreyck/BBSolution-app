@@ -29,6 +29,16 @@ class RoteiroTest {
     }
 
     @Test
+    fun `instalacao tem o passo de materiais antes da conclusao, a vistoria nao`() {
+        val instalacao = AmostrasExecucao.instalacaoParaConcluir()
+        val passos = Roteiro.passos(instalacao)
+        assertEquals(instalacao.checklist.size + 3, passos.size)
+        assertEquals(Passo.Materiais, passos[passos.lastIndex - 1])
+        assertEquals("Materiais", Roteiro.rotulo(Passo.Materiais, instalacao))
+        assertFalse(Roteiro.passos(emCampo).contains(Passo.Materiais))
+    }
+
+    @Test
     fun `fora de atendimento abre na chegada e nao deixa responder`() {
         assertEquals(0, Roteiro.passoInicial(agendada))
         assertFalse(Roteiro.podeResponder(agendada))

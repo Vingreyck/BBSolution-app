@@ -124,7 +124,7 @@ class TelasLojaIphoneTest {
     @Test
     fun execucaoConclusao() = capturar("5-execucao-conclusao") {
         val ordem = AmostrasExecucao.instalacaoParaConcluir()
-        Wizard(ordem, ordem.checklist.size + 1)
+        Wizard(ordem, br.com.selebi.app.funcionalidade.execucao.Roteiro.passos(ordem).lastIndex)
     }
 
     // "Em campo" fica de fora: no teste o mapa não é desenhado, e a vitrine sairia com um quadro vazio.
