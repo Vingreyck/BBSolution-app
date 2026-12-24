@@ -78,6 +78,8 @@ fun SecaoFotos(
     /** O item aceita um vídeo curto no lugar (ou além) da foto. */
     aceitaVideo: Boolean = false,
     aoVideo: () -> Unit = {},
+    /** Depois da próxima foto ainda falta outra: a câmera vai abrir de novo sozinha. */
+    cameraReabre: Boolean = false,
 ) {
     val c = SelebiTema.cores
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -198,6 +200,13 @@ fun SecaoFotos(
                     Text("Galeria", modifier = Modifier.padding(start = 8.dp))
                 }
             }
+        }
+        if (cameraReabre) {
+            Text(
+                "A câmera abre de novo sozinha para a próxima foto. Para parar, toque na tela.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         if (aceitaVideo) {
             Text(

@@ -90,10 +90,12 @@ internal class ApiFalsa : SelebiApi {
     override suspend fun anotar(id: String, pedido: NotaPedido): NotaResposta = error("nota não esperada")
     override suspend fun resolverEmpresa(pedido: CodigoEmpresaPedido): EmpresaDto = error("")
     override suspend fun cadastrar(pedido: CadastroPedido): CadastroResposta = error("")
-    override suspend fun entrar(pedido: LoginPedido): LoginResposta = error("")
+    var aoEntrar: (LoginPedido) -> LoginResposta = { error("login não esperado") }
+    override suspend fun entrar(pedido: LoginPedido): LoginResposta = aoEntrar(pedido)
     override suspend fun sair(): Unit = error("")
     override suspend fun eu(): EuResposta = error("")
-    override suspend fun trocarSenha(pedido: TrocarSenhaPedido): EuResposta = error("")
+    var aoTrocarSenha: (TrocarSenhaPedido) -> EuResposta = { error("troca de senha não esperada") }
+    override suspend fun trocarSenha(pedido: TrocarSenhaPedido): EuResposta = aoTrocarSenha(pedido)
     override suspend fun excluirConta(pedido: ExcluirContaPedido): ExclusaoResposta = error("")
     override suspend fun ordens(): OrdensResposta = error("")
     override suspend fun removerAnexo(id: String, anexoId: String): OrdemTalvezResposta = error("")
@@ -117,6 +119,16 @@ internal class ApiFalsa : SelebiApi {
         chamadas += "material:${pedido.itemId}"
         materiaisRecebidos += pedido
         return aoRegistrarMaterial(id, pedido)
+    }
+    var aoCorrigirMaterial: (String, br.com.selebi.app.nucleo.rede.MaterialCorrecaoPedido) -> OrdemTalvezResposta = { _, _ -> error("correção não esperada") }
+    override suspend fun corrigirMaterial(id: String, materialId: String, pedido: br.com.selebi.app.nucleo.rede.MaterialCorrecaoPedido): OrdemTalvezResposta {
+        chamadas += "corrigir:$materialId:${pedido.quantidade}"
+        return aoCorrigirMaterial(materialId, pedido)
+    }
+    var aoRemoverMaterial: (String) -> OrdemTalvezResposta = { error("retirada não esperada") }
+    override suspend fun removerMaterial(id: String, materialId: String): OrdemTalvezResposta {
+        chamadas += "remover:$materialId"
+        return aoRemoverMaterial(materialId)
     }
     val contagensRecebidas = mutableListOf<br.com.selebi.app.nucleo.rede.ContagemPedido>()
     override suspend fun contagem(pedido: br.com.selebi.app.nucleo.rede.ContagemPedido): br.com.selebi.app.nucleo.rede.ContagemResposta {

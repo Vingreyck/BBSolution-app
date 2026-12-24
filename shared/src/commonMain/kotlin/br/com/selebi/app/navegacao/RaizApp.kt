@@ -149,11 +149,19 @@ enum class Destino(
 private fun NavegacaoPrincipal(usuario: Usuario) {
     val nav = rememberNavController()
     // Tocou no aviso de uma OS: abre ela, venha o aviso com o app fechado ou aberto.
-    val push = LocalNucleo.current.push
+    val nucleo = LocalNucleo.current
+    val push = nucleo.push
     val osDoAviso by push.osParaAbrir.collectAsStateWithLifecycle()
     LaunchedEffect(osDoAviso) {
         osDoAviso?.let { id ->
+            // Já perto do cliente, o aviso é o "Chegou?": abre no passo do botão "Cheguei",
+            // mesmo que a pessoa estivesse lendo outro passo da mesma OS.
+            val chegando = nucleo.rastreador.perto.value?.ordemId == id
+            val aqui = nav.currentBackStackEntry
+            val naExecucaoDela = aqui?.destination?.hasRoute<RotaExecucao>() == true && aqui.toRoute<RotaExecucao>().id == id
+            if (chegando && naExecucaoDela) nav.popBackStack()
             nav.navigate(RotaOrdem(id)) { launchSingleTop = true }
+            if (chegando) nav.navigate(RotaExecucao(id))
             push.osAberta()
         }
     }

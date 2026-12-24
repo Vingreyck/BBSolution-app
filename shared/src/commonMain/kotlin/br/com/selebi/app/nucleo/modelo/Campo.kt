@@ -45,7 +45,38 @@ enum class ModoRastreio(
     }
 }
 
-data class Coordenada(val latitude: Double, val longitude: Double)
+data class Coordenada(val latitude: Double, val longitude: Double) {
+    /** Dentro do Brasil e fora do "0,0", que é o que o portal manda quando não sabe. */
+    val confiavel: Boolean
+        get() = !(latitude == 0.0 && longitude == 0.0) && latitude in -34.0..6.0 && longitude in -74.0..-34.0
+}
+
+/** Onde a usina da OS fica, quando o portal informou um lugar de verdade. */
+val Ordem.lugarDaUsina: Coordenada?
+    get() {
+        val latitude = usina?.latitude ?: return null
+        val longitude = usina.longitude ?: return null
+        return Coordenada(latitude, longitude).takeIf { it.confiavel }
+    }
+
+/**
+ * Onde alguém já esteve com este cliente: o servidor descobre pelas fotos e pelo
+ * "Cheguei" de lá. `valeParaRota`: os dois concordam. Sem isso o lugar serve para
+ * perguntar se o técnico chegou, e não para mandar alguém até ele.
+ */
+data class LugarDaVisita(val ponto: Coordenada, val valeParaRota: Boolean = false)
+
+/**
+ * Onde esperar o técnico chegar: a usina ou, quando ela não diz onde fica (ou ainda
+ * nem existe), o lugar da visita anterior.
+ */
+val Ordem.lugarDoCliente: Coordenada? get() = lugarDaUsina ?: visitaAnterior?.ponto
+
+/** A usina não diz onde fica, e a visita anterior diz com certeza bastante para guiar. */
+val Ordem.rotaPelaVisita: Boolean get() = lugarDaUsina == null && visitaAnterior?.valeParaRota == true
+
+/** O ponto exato para onde ir. Sem ele, a rota vai pelo endereço do cliente. */
+val Ordem.lugarDaRota: Coordenada? get() = if (rotaPelaVisita) visitaAnterior?.ponto else lugarDaUsina
 
 data class PosicaoCampo(
     val latitude: Double,

@@ -131,6 +131,7 @@ class SessaoRepository(
         // nome dela. A mesma pessoa voltando encontra a fila como deixou.
         fila.descartarDeOutros(usuario.id)
         posicoes.descartarDeOutros(usuario.id)
+        preferencias.descartarContagemDeOutros(usuario.id)
         _estado.value = EstadoSessao.Logado(usuario)
         fila.agendar()
         return Resultado.Ok(usuario)
@@ -165,6 +166,8 @@ class SessaoRepository(
         val resultado = executor.executar { api.trocarSenha(TrocarSenhaPedido(atual, nova)) }
         if (resultado !is Resultado.Ok) return resultado as Resultado.Falha
         guardarUsuario(resultado.valor.usuario)
+        // A senha provisória segurava a fila: com a troca feita, ela anda.
+        fila.agendar()
         return Resultado.Ok(Unit)
     }
 
@@ -183,6 +186,7 @@ class SessaoRepository(
         fila.descartarDeOutros(NINGUEM)
         posicoes.descartarDeOutros(NINGUEM)
         preferencias.esquecerCpf()
+        preferencias.guardarContagem(null)
         encerrarLocal()
         return Resultado.Ok(Unit)
     }
@@ -205,10 +209,10 @@ class SessaoRepository(
      * A cópia das OS vai embora: se outra pessoa entrar neste aparelho, ela
      * não pode ver os clientes, endereços e telefones de quem saiu.
      *
-     * A fila de envio fica. Sessão que vence no meio do dia (senha redefinida,
-     * 60 dias sem uso) não pode levar junto as fotos da vistoria que ainda não
-     * subiram: elas voltam a subir quando a mesma pessoa entrar. Se entrar
-     * outra, são descartadas no login dela.
+     * A fila de envio e a contagem do estoque pela metade ficam. Sessão que vence
+     * no meio do dia (senha redefinida, 60 dias sem uso) não pode levar junto as
+     * fotos da vistoria que ainda não subiram, nem a tarde contando a loja: tudo
+     * volta quando a mesma pessoa entrar. Se entrar outra, é descartado no login dela.
      */
     private suspend fun encerrarLocal() {
         // Ninguém logado, ninguém rastreado. Os pontos que não subiram ficam

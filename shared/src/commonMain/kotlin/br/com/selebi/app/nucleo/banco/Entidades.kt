@@ -60,6 +60,10 @@ data class OrdemEntidade(
     @ColumnInfo(defaultValue = "'[]'") val materiaisJson: String = "[]",
     /** O material previsto (o kit), em JSON — só leitura. */
     @ColumnInfo(defaultValue = "'[]'") val previstosJson: String = "[]",
+    /** Onde o cliente fica, pela visita anterior (versão 5) — só leitura. */
+    val visitaLatitude: Double? = null,
+    val visitaLongitude: Double? = null,
+    @ColumnInfo(defaultValue = "0") val visitaValeParaRota: Boolean = false,
 )
 
 data class ClienteEmbutido(

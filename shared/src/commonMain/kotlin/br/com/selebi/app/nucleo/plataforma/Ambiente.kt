@@ -11,7 +11,7 @@ object Ambiente {
     /** O endereço da API, terminado em "/". */
     var apiUrl: String = "https://app.selebi.com.br/api/app/v1/"
 
-    var versao: String = "1.0.2"
+    var versao: String = "1.0.4"
 
     /** O número do build (o `versionCode` no Android, o `CFBundleVersion` no iPhone): é o que diz qual envio está instalado. */
     var build: String = ""

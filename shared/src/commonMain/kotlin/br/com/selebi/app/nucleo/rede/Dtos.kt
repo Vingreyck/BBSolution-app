@@ -177,7 +177,12 @@ data class OrdemDto(
     /** Estoque (servidor de 21/12/2026). Servidor antigo não manda: lista vazia. */
     val materiais: List<MaterialDto> = emptyList(),
     val materiaisPrevistos: List<PrevistoDto> = emptyList(),
+    /** Onde o cliente fica, pela visita anterior: só vem quando a usina não diz (servidor de 24/12/2026). */
+    val visitaAnterior: LugarDaVisitaDto? = null,
 )
+
+@Serializable
+data class LugarDaVisitaDto(val latitude: Double, val longitude: Double, val valeParaRota: Boolean = false)
 
 @Serializable
 data class MaterialDto(
@@ -232,13 +237,15 @@ data class MaterialCorrecaoPedido(val quantidade: Double)
 data class MaterialResposta(val ordem: OrdemDto? = null, val materialId: String? = null, val repetida: Boolean = false)
 
 @Serializable
-data class LinhaContagemDto(val itemId: String, val contado: Double, val ean: String? = null)
+data class LinhaContagemDto(val itemId: String, val contado: Double, val ean: String? = null, val contadoEm: String? = null)
 
 @Serializable
 data class ContagemPedido(
     val idCliente: String,
     val linhas: List<LinhaContagemDto>,
     val observacao: String? = null,
+    /** O relógio deste celular na hora de mandar. Com ele o servidor acerta o `contadoEm` de um celular com a hora errada. */
+    val enviadoEm: String? = null,
 )
 
 @Serializable

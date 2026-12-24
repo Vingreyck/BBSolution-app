@@ -35,7 +35,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { AppSelebi(nucleo) }
 
-        abrirOsDoAviso(intent)
+        // Só na abertura de verdade. Ao girar o celular, ou reaberta pelos recentes, a tela
+        // recebe de novo o toque de um aviso já atendido, e a OS abriria por cima do trabalho.
+        val dosRecentes = (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (savedInstanceState == null && !dosRecentes) abrirOsDoAviso(intent)
         prepararAvisos()
     }
 

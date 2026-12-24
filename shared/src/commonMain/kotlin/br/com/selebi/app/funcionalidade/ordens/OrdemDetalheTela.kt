@@ -69,6 +69,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import br.com.selebi.app.amostras.Amostras
+import br.com.selebi.app.funcionalidade.execucao.AvisoPerto
 import br.com.selebi.app.funcionalidade.execucao.BarraDoPasso
 import br.com.selebi.app.funcionalidade.execucao.BlocoRelatorio
 import br.com.selebi.app.funcionalidade.execucao.FolhaFila
@@ -100,6 +101,7 @@ import br.com.selebi.app.nucleo.modelo.SituacaoEnvio
 import br.com.selebi.app.nucleo.modelo.StatusOs
 import br.com.selebi.app.nucleo.modelo.TipoResposta
 import br.com.selebi.app.nucleo.modelo.Usuario
+import br.com.selebi.app.nucleo.modelo.rotaPelaVisita
 import br.com.selebi.app.nucleo.rede.ErroApp
 import br.com.selebi.app.nucleo.rede.Resultado
 import br.com.selebi.app.nucleo.util.Datas
@@ -130,6 +132,8 @@ data class OrdemDetalheEstado(
     /** Por que a fila está esperando, se está. */
     val espera: EsperaEnvio? = null,
     val online: Boolean = true,
+    /** A caminho e já perto: a quantos metros do cliente. */
+    val metrosDoCliente: Int? = null,
 ) {
     /**
      * Quem atende pelo app: o responsável — ou qualquer um, se a OS ainda não
@@ -155,11 +159,11 @@ class OrdemDetalheViewModel(
     /** Mostra a cópia local na hora e confere no servidor por trás. */
     val estado: StateFlow<OrdemDetalheEstado> = combine(
         ordens.observar(id),
-        combine(atualizando, saiu) { a, s -> a to s },
+        combine(atualizando, saiu, execucao.metrosDoCliente(id)) { a, s, m -> Triple(a, s, m) },
         sessao.estado,
         combine(execucao.envios(id), execucao.avisos(id), execucao.espera()) { e, a, x -> Triple(e, a, x) },
         conectividade.online,
-    ) { ordem, (at, foi), s, (envios, avisos, espera), online ->
+    ) { ordem, (at, foi, metros), s, (envios, avisos, espera), online ->
         val usuario = (s as? EstadoSessao.Logado)?.usuario
         OrdemDetalheEstado(
             ordem = ordem,
@@ -172,6 +176,7 @@ class OrdemDetalheViewModel(
             espera = espera,
             avisos = avisos,
             online = online,
+            metrosDoCliente = metros,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), OrdemDetalheEstado())
 
@@ -200,6 +205,10 @@ class OrdemDetalheViewModel(
         viewModelScope.launch { execucao.descartar(envioId) }
     }
 
+    fun tentarDeNovo(envioIds: List<String>) {
+        viewModelScope.launch { execucao.tentarDeNovo(envioIds) }
+    }
+
     fun enviarAgora() = execucao.enviarAgora()
 
     fun dispensarAviso(avisoId: Long) {
@@ -217,6 +226,7 @@ class AcoesDetalhe(
     val aoWhatsapp: () -> Unit = {},
     val aoAnotar: (String, () -> Unit) -> Unit = { _, _ -> },
     val aoDescartar: (String) -> Unit = {},
+    val aoTentarDeNovo: (List<String>) -> Unit = {},
     val aoEnviarAgora: () -> Unit = {},
     val aoDispensarAviso: (Long) -> Unit = {},
     val aoEnviarRelatorio: () -> Unit = {},
@@ -256,6 +266,7 @@ fun OrdemDetalheTela(
                 aoWhatsapp = { estado.ordem?.cliente?.telefone?.let { AcoesOs.whatsapp(contexto, it) } },
                 aoAnotar = vm::anotar,
                 aoDescartar = vm::descartar,
+                aoTentarDeNovo = vm::tentarDeNovo,
                 aoEnviarAgora = vm::enviarAgora,
                 aoDispensarAviso = vm::dispensarAviso,
                 aoEnviarRelatorio = {
@@ -336,6 +347,7 @@ fun OrdemDetalheConteudo(
             estado.envios, ordem, estado.online, acoes.aoDescartar, acoes.aoEnviarAgora,
             aoFechar = { folha = FolhaDetalhe.NENHUMA },
             espera = estado.espera,
+            aoTentarDeNovo = acoes.aoTentarDeNovo,
         )
         FolhaDetalhe.NENHUMA -> Unit
     }
@@ -389,6 +401,8 @@ private fun Detalhe(ordem: Ordem, estado: OrdemDetalheEstado, acoes: AcoesDetalh
             }
         }
 
+        AvisoPerto(ordem, estado.metrosDoCliente)
+
         // O que só está neste celular, e o que o servidor avisou.
         if (!situacao.vazia) FaixaEnvios(situacao, estado.online) { abrirFolha(FolhaDetalhe.FILA) }
         estado.avisos.forEach { aviso ->
@@ -430,6 +444,7 @@ private fun Detalhe(ordem: Ordem, estado: OrdemDetalheEstado, acoes: AcoesDetalh
             ItemDetalhe(Icons.Outlined.Person, "Nome", ordem.cliente.nome)
             ItemDetalhe(Icons.Outlined.Call, "Telefone", telefone?.let(::formatarTelefone) ?: "Não informado")
             ItemDetalhe(Icons.Outlined.Place, "Endereço", ordem.enderecoCompleto ?: "Não informado")
+            if (ordem.rotaPelaVisita) ItemDetalhe(Icons.Outlined.Directions, "Rota", "Leva ao local da última visita")
         }
 
         ordem.usina?.let { usina ->

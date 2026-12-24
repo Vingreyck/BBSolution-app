@@ -2,9 +2,11 @@ package br.com.selebi.app.nucleo.banco
 
 import br.com.selebi.app.nucleo.modelo.AnexoOs
 import br.com.selebi.app.nucleo.modelo.ClienteResumo
+import br.com.selebi.app.nucleo.modelo.Coordenada
 import br.com.selebi.app.nucleo.modelo.EventoOs
 import br.com.selebi.app.nucleo.modelo.ExigeObservacao
 import br.com.selebi.app.nucleo.modelo.ItemChecklist
+import br.com.selebi.app.nucleo.modelo.LugarDaVisita
 import br.com.selebi.app.nucleo.modelo.NotaOs
 import br.com.selebi.app.nucleo.modelo.Ordem
 import br.com.selebi.app.nucleo.modelo.Pessoa
@@ -78,6 +80,9 @@ fun OrdemDto.paraEntidade(): OrdemEntidade = OrdemEntidade(
     historicoJson = jsonHistorico.encodeToString(listaDeEventos, historico),
     materiaisJson = materiaisParaTexto(materiais),
     previstosJson = jsonHistorico.encodeToString(listaDePrevistos, materiaisPrevistos),
+    visitaLatitude = visitaAnterior?.latitude,
+    visitaLongitude = visitaAnterior?.longitude,
+    visitaValeParaRota = visitaAnterior?.valeParaRota ?: false,
 )
 
 fun OrdemDto.itensParaEntidade(): List<ChecklistItemEntidade> = checklist.map {
@@ -233,5 +238,10 @@ fun OrdemComChecklist.paraModelo(): Ordem = with(ordem) {
             MaterialUsado(it.id, it.itemId, it.nome, it.unidade, it.quantidade, it.observacao, it.pendente)
         },
         previstos = previstosDoTexto(previstosJson).map { MaterialPrevisto(it.id, it.itemId, it.nome, it.unidade, it.quantidade) },
+        visitaAnterior = if (visitaLatitude != null && visitaLongitude != null) {
+            LugarDaVisita(Coordenada(visitaLatitude, visitaLongitude), visitaValeParaRota)
+        } else {
+            null
+        },
     )
 }

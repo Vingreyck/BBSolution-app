@@ -48,7 +48,8 @@ data class OrigemFoto(val endereco: String, val temporaria: Boolean)
 expect fun rememberCamera(aoTirar: (marca: String, foto: OrigemFoto?) -> Unit): (marca: String) -> Unit
 
 /**
- * Grava um vídeo curto — até 30 s, em qualidade média, uns 10 a 25 MB. Como a
+ * Grava um vídeo curto — até 30 s: no Android com teto de 45 MB, no iPhone em
+ * qualidade média. Como a
  * câmera, devolve a `marca` (o item) junto; nulo quando a pessoa desiste. O
  * arquivo (`.mp4` no Android, `.mov` no iPhone) é temporário: quem recebe o move
  * para a pasta da OS.

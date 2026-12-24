@@ -10,14 +10,18 @@ import br.com.selebi.app.nucleo.dados.ApiFalsa
 import br.com.selebi.app.nucleo.dados.LocalizacaoAndroid
 import br.com.selebi.app.nucleo.rede.ErroHttp
 import br.com.selebi.app.nucleo.dados.ResultadoEnvio
+import br.com.selebi.app.nucleo.modelo.Coordenada
+import br.com.selebi.app.nucleo.modelo.LugarDaVisita
 import br.com.selebi.app.nucleo.modelo.ModoRastreio
 import br.com.selebi.app.nucleo.modelo.StatusOs
+import br.com.selebi.app.nucleo.modelo.UsinaResumo
 import br.com.selebi.app.nucleo.rede.ExecutorApi
 import br.com.selebi.app.nucleo.rede.ModuloRede
 import br.com.selebi.app.nucleo.rede.PosicoesResposta
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -127,6 +131,90 @@ class RastreioTest {
         assertEquals(ordem.id, memoria.ler()?.ordemId)
         rastreador.parar(ordem.id)
         assertNull(memoria.ler())
+    }
+
+    // --- para onde ele vai ------------------------------------------------------
+
+    private fun comUsina(latitude: Double?, longitude: Double?) = AmostrasExecucao.vistoriaEmCampo()
+        .copy(status = StatusOs.EM_DESLOCAMENTO, usina = UsinaResumo("p1", "Usina de teste", 5.0, latitude, longitude))
+
+    @Test
+    fun `o destino vai junto, e o que se le da memoria e igual ao que se gravou`() {
+        permitir()
+        rastreador.conferir(listOf(comUsina(-10.911537, -37.0514219)), Amostras.tecnico)
+        assertEquals(Coordenada(-10.911537, -37.0514219), memoria.ler()?.destino)
+        assertEquals("diferente, o serviço reiniciaria o GPS à toa", rastreador.ativo.value, memoria.ler())
+
+        rastreador.conferir(listOf(comUsina(null, null)), Amostras.tecnico)
+        assertNull("o destino antigo não fica para trás", memoria.ler()?.destino)
+    }
+
+    @Test
+    fun `coordenada que o portal nao sabe nao vira destino`() {
+        permitir()
+        listOf(0.0 to 0.0, 40.7 to -74.0, -10.9 to 37.05).forEach { (latitude, longitude) ->
+            rastreador.conferir(listOf(comUsina(latitude, longitude)), Amostras.tecnico)
+            assertNull("$latitude, $longitude", memoria.ler()?.destino)
+        }
+    }
+
+    @Test
+    fun `usina que nao diz onde fica - vale o lugar da visita anterior`() {
+        permitir()
+        val visita = Coordenada(-10.68, -37.42)
+        listOf(comUsina(null, null), comUsina(0.0, 0.0), comUsina(null, null).copy(usina = null)).forEach { ordem ->
+            rastreador.conferir(listOf(ordem.copy(visitaAnterior = LugarDaVisita(visita))), Amostras.tecnico)
+            assertEquals("${ordem.usina}", visita, memoria.ler()?.destino)
+            rastreador.parar()
+        }
+        rastreador.conferir(listOf(comUsina(-10.9115, -37.0514).copy(visitaAnterior = LugarDaVisita(visita))), Amostras.tecnico)
+        assertEquals("a usina sabe onde fica", Coordenada(-10.9115, -37.0514), memoria.ler()?.destino)
+    }
+
+    @Test
+    fun `depois do cheguei, o lugar mudar ou sumir nao reinicia o GPS`() {
+        permitir()
+        val atendendo = comUsina(null, null).copy(status = StatusOs.EM_ANDAMENTO)
+        rastreador.conferir(listOf(atendendo.copy(visitaAnterior = LugarDaVisita(Coordenada(-10.68, -37.42)))), Amostras.tecnico)
+        val aoTocar = memoria.ler()
+        assertNull("já chegou", aoTocar?.destino)
+        // A primeira foto da visita comprova o lugar, e o servidor o corrige para onde ela foi tirada.
+        rastreador.conferir(listOf(atendendo.copy(visitaAnterior = LugarDaVisita(Coordenada(-10.681, -37.42), true))), Amostras.tecnico)
+        assertEquals(aoTocar, memoria.ler())
+        rastreador.conferir(listOf(atendendo), Amostras.tecnico)
+        assertEquals(aoTocar, memoria.ler())
+    }
+
+    @Test
+    fun `chegou, ou parou - a tela deixa de lembrar`() {
+        permitir()
+        val caminho = comUsina(-10.9115, -37.0514)
+        fun chegarPerto() {
+            rastreador.conferir(listOf(caminho), Amostras.tecnico)
+            rastreador.chegou(rastreador.ativo.value!!, Coordenada(-10.9115, -37.0514), 8f, 0f, 0)
+            assertEquals(PertoDoCliente(caminho.id, 0), rastreador.perto.value)
+        }
+        chegarPerto()
+        rastreador.conferir(listOf(caminho), Amostras.tecnico)
+        assertEquals("sincronizar não apaga", PertoDoCliente(caminho.id, 0), rastreador.perto.value)
+        rastreador.conferir(listOf(caminho.copy(status = StatusOs.EM_ANDAMENTO)), Amostras.tecnico)
+        assertNull(rastreador.perto.value)
+        chegarPerto()
+        rastreador.parar()
+        assertNull(rastreador.perto.value)
+    }
+
+    @Test
+    fun `leitura do GPS que cruzou com o Cheguei nao pergunta nem deixa o lembrete preso`() {
+        permitir()
+        rastreador.conferir(listOf(comUsina(-10.9115, -37.0514)), Amostras.tecnico)
+        val caminho = rastreador.ativo.value!!
+        fun leitura(agoraMs: Long) = rastreador.chegou(caminho, Coordenada(-10.9115, -37.0514), 8f, 0f, agoraMs)
+        assertFalse(leitura(0))
+        rastreador.iniciar(caminho.copy(modo = ModoRastreio.ECO))
+        assertFalse(leitura(1_000))
+        assertFalse(leitura(60_000))
+        assertNull(rastreador.perto.value)
     }
 
     // --- o envio das posições ---------------------------------------------------

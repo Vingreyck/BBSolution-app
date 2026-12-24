@@ -50,6 +50,10 @@ class ServicoAvisos : FirebaseMessagingService() {
         nucleo.escopo.launch { nucleo.push.aoReceberComAppAberto() }
 
         val titulo = mensagem.notification?.title ?: return
+        val texto = mensagem.notification?.body
+        // Um aviso por OS: o novo toma o lugar do anterior. O que não é de OS (o resumo do dia,
+        // um alerta) ganha número próprio; antes todos usavam o mesmo, e só o último aparecia.
+        val numero = (osId ?: mensagem.messageId ?: (titulo + texto)).hashCode()
         val permitido = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         if (!permitido) return
@@ -59,18 +63,20 @@ class ServicoAvisos : FirebaseMessagingService() {
             .putExtra(EXTRA_OS, osId)
         val toque = PendingIntent.getActivity(
             this,
-            osId.hashCode(),
+            numero,
             abrir,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val aviso = NotificationCompat.Builder(this, CANAL_ORDENS)
             .setSmallIcon(R.drawable.ic_notificacao_campo)
             .setContentTitle(titulo)
-            .setContentText(mensagem.notification?.body)
+            .setContentText(texto)
+            // Sem isto, o resumo do dia aparecia cortado na primeira linha.
+            .setStyle(NotificationCompat.BigTextStyle().bigText(texto))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(toque)
             .build()
-        getSystemService(NotificationManager::class.java)?.notify(osId.hashCode(), aviso)
+        getSystemService(NotificationManager::class.java)?.notify(numero, aviso)
     }
 }

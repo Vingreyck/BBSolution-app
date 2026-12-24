@@ -2,6 +2,7 @@ package br.com.selebi.app.nucleo.rastreio
 
 import android.content.Context
 import androidx.core.content.edit
+import br.com.selebi.app.nucleo.modelo.Coordenada
 import br.com.selebi.app.nucleo.modelo.ModoRastreio
 
 /**
@@ -23,6 +24,11 @@ class MemoriaRastreioAndroid(contexto: Context) : MemoriaRastreio {
             numero = prefs.getInt(NUMERO, 0),
             cliente = prefs.getString(CLIENTE, null).orEmpty(),
             modo = ModoRastreio.daApi(prefs.getString(MODO, null)),
+            destino = if (prefs.contains(LATITUDE) && prefs.contains(LONGITUDE)) {
+                Coordenada(Double.fromBits(prefs.getLong(LATITUDE, 0)), Double.fromBits(prefs.getLong(LONGITUDE, 0)))
+            } else {
+                null
+            },
         )
     }
 
@@ -32,6 +38,15 @@ class MemoriaRastreioAndroid(contexto: Context) : MemoriaRastreio {
         putInt(NUMERO, estado.numero)
         putString(CLIENTE, estado.cliente)
         putString(MODO, estado.modo.api)
+        // Em bits, que é exato: lido diferente do que foi escrito, o serviço acharia que a OS mudou.
+        val destino = estado.destino
+        if (destino == null) {
+            remove(LATITUDE)
+            remove(LONGITUDE)
+        } else {
+            putLong(LATITUDE, destino.latitude.toRawBits())
+            putLong(LONGITUDE, destino.longitude.toRawBits())
+        }
     }
 
     override fun apagar() = prefs.edit(commit = true) { clear() }
@@ -42,5 +57,7 @@ class MemoriaRastreioAndroid(contexto: Context) : MemoriaRastreio {
         const val NUMERO = "numero"
         const val CLIENTE = "cliente"
         const val MODO = "modo"
+        const val LATITUDE = "destino_latitude"
+        const val LONGITUDE = "destino_longitude"
     }
 }

@@ -75,8 +75,8 @@ class ArquivosOs(private val pastas: PastasApp, val fotos: ProcessadorFotos) {
 
     /**
      * O vídeo gravado, guardado como `<id>.mp4` (ou `.mov`, no iPhone) na pasta da
-     * OS. Vídeo não se reduz aqui — a câmera já grava curto e em qualidade média
-     * (30 s, uns 10 a 25 MB). Nulo se o arquivo não existe ou veio vazio.
+     * OS. Vídeo não se reduz aqui — a câmera já grava curto (30 s,
+     * e no Android com teto de 45 MB). Nulo se o arquivo não existe ou veio vazio.
      */
     suspend fun guardarVideo(origem: OrigemFoto, ordemId: String, id: String): String? = withContext(Dispatchers.IO) {
         runCatching {
@@ -109,10 +109,26 @@ class ArquivosOs(private val pastas: PastasApp, val fotos: ProcessadorFotos) {
         destino.toString()
     }
 
+    /**
+     * Onde está, agora, o arquivo guardado neste caminho. Nulo se não existe mais.
+     *
+     * O banco guarda o endereço inteiro, e no iPhone ele **muda quando o app é
+     * atualizado**: o sistema troca o código que fica no meio. A foto continua na
+     * pasta da OS, com o mesmo nome, e é por aí que ela é reencontrada. Sem isto,
+     * quem atualizasse o app com foto esperando sinal lia "a foto sumiu".
+     */
+    fun localizar(caminho: String?): String? {
+        if (caminho == null) return null
+        val original = Path(caminho)
+        if (SystemFileSystem.exists(original)) return caminho
+        val pasta = original.parent?.name?.takeIf { it.isNotEmpty() } ?: return null
+        val aqui = Path(Path(raiz, pasta), original.name)
+        return if (SystemFileSystem.exists(aqui)) aqui.toString() else null
+    }
+
     /** O arquivo passa a ter o id do servidor como nome. Devolve o novo caminho. */
     fun renomear(caminho: String, novoId: String): String? {
-        val atual = Path(caminho)
-        if (!SystemFileSystem.exists(atual)) return null
+        val atual = Path(localizar(caminho) ?: return null)
         val pasta = atual.parent ?: return caminho
         val novo = Path(pasta, novoId + "." + atual.name.substringAfterLast('.', ""))
         return runCatching {
@@ -128,11 +144,14 @@ class ArquivosOs(private val pastas: PastasApp, val fotos: ProcessadorFotos) {
     }
 
     /** O arquivo existe e não está vazio. */
-    fun temConteudo(caminho: String?): Boolean =
-        caminho != null && (SystemFileSystem.metadataOrNull(Path(caminho))?.size ?: 0L) > 0L
+    fun temConteudo(caminho: String?): Boolean = tamanhoDe(caminho) > 0L
+
+    /** O tamanho do arquivo em bytes; zero se ele não existe. */
+    fun tamanhoDe(caminho: String?): Long =
+        localizar(caminho)?.let { SystemFileSystem.metadataOrNull(Path(it))?.size } ?: 0L
 
     fun apagar(caminho: String?) {
-        if (caminho != null) runCatching { SystemFileSystem.delete(Path(caminho), mustExist = false) }
+        localizar(caminho)?.let { runCatching { SystemFileSystem.delete(Path(it), mustExist = false) } }
     }
 
     /** Onde fica a cópia baixada de uma foto que não foi tirada aqui. */
@@ -157,11 +176,14 @@ class ArquivosOs(private val pastas: PastasApp, val fotos: ProcessadorFotos) {
      */
     suspend fun faxina(ordensVivas: Set<String>, emUso: Set<String>) = withContext(Dispatchers.IO) {
         runCatching {
+            // Pelo nome, e não pelo endereço inteiro: ele muda quando o iPhone atualiza o app
+            // (ver [localizar]). O nome é um id único, então não há dois iguais.
+            val nomesEmUso = emUso.mapTo(mutableSetOf()) { Path(it).name }
             if (SystemFileSystem.exists(raiz)) {
                 SystemFileSystem.list(raiz)
                     .filter { SystemFileSystem.metadataOrNull(it)?.isDirectory == true && it.name !in ordensVivas }
                     .forEach { pasta ->
-                        SystemFileSystem.list(pasta).filter { it.toString() !in emUso }.forEach { SystemFileSystem.delete(it, mustExist = false) }
+                        SystemFileSystem.list(pasta).filter { it.name !in nomesEmUso }.forEach { SystemFileSystem.delete(it, mustExist = false) }
                         if (SystemFileSystem.list(pasta).isEmpty()) SystemFileSystem.delete(pasta, mustExist = false)
                     }
             }
@@ -177,5 +199,8 @@ class ArquivosOs(private val pastas: PastasApp, val fotos: ProcessadorFotos) {
     companion object {
         const val LADO_MAXIMO = 1600
         const val QUALIDADE = 82
+
+        /** O teto de vídeo do servidor. Acima disso ele recusa, depois de o celular subir tudo. */
+        const val VIDEO_MAXIMO = 50L * 1024 * 1024
     }
 }

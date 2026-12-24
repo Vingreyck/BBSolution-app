@@ -39,7 +39,7 @@ class Miniaturas(
     override suspend fun carregar(ordemId: String, anexo: AnexoOs, lado: Int): ImageBitmap? {
         val chave = "${anexo.id}@$lado"
         memoria[chave]?.let { return it }
-        val arquivo = anexo.arquivoLocal?.takeIf { arquivos.temConteudo(it) }
+        val arquivo = arquivos.localizar(anexo.arquivoLocal)?.takeIf { arquivos.temConteudo(it) }
             ?: if (anexo.pendente) null else baixar(ordemId, anexo.id)
         val imagem = arquivo?.let { arquivos.fotos.miniatura(it, lado) } ?: return null
         memoria[chave] = imagem

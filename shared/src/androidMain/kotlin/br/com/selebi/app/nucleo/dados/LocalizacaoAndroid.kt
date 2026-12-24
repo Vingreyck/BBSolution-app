@@ -8,6 +8,7 @@ import android.location.Location
 import android.location.LocationManager
 import android.os.Build
 import android.os.CancellationSignal
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -33,8 +34,8 @@ class LocalizacaoAndroid(private val contexto: Context) : Localizacao {
         val provedor = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
             .firstOrNull { runCatching { gerente.isProviderEnabled(it) }.getOrDefault(false) }
             ?: return null
-        val agora = withTimeoutOrNull(limiteMs) { pedir(gerente, provedor) }
-        return (agora ?: ultima(gerente))?.let { Ponto(it.latitude, it.longitude, it.accuracy.toDouble().takeIf { a -> a > 0 }) }
+        val local = withTimeoutOrNull(limiteMs) { pedir(gerente, provedor) } ?: ultima(gerente) ?: return null
+        return Ponto(local.latitude, local.longitude, local.accuracy.toDouble().takeIf { it > 0 }, recente(local))
     }
 
     @SuppressLint("MissingPermission")
@@ -58,11 +59,15 @@ class LocalizacaoAndroid(private val contexto: Context) : Localizacao {
             }
         }
 
+    private fun recente(local: Location): Boolean =
+        SystemClock.elapsedRealtimeNanos() - local.elapsedRealtimeNanos < Ponto.RECENTE_MS * 1_000_000
+
+    /** A mais precisa das recentes; sem nenhuma, a mais precisa dos últimos 10 minutos. */
     @SuppressLint("MissingPermission")
     private fun ultima(gerente: LocationManager): Location? = runCatching {
         listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
             .mapNotNull { gerente.getLastKnownLocation(it) }
             .filter { System.currentTimeMillis() - it.time < 10 * 60_000 }
-            .minByOrNull { it.accuracy }
+            .minWithOrNull(compareBy({ !recente(it) }, { it.accuracy }))
     }.getOrNull()
 }

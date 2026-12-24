@@ -35,6 +35,7 @@ class PreferenciasApp(private val preferencias: DataStore<Preferences>) {
         val estoque = stringPreferencesKey("estoque")
         val estoqueEm = longPreferencesKey("estoque_em")
         val contagem = stringPreferencesKey("contagem")
+        val contagemDe = stringPreferencesKey("contagem_de")
     }
 
     /**
@@ -55,8 +56,27 @@ class PreferenciasApp(private val preferencias: DataStore<Preferences>) {
     /** A contagem de inventário pela metade: fechar o app não perde o que foi contado. */
     val contagem: Flow<String?> = preferencias.data.map { it[Chaves.contagem] }
 
-    suspend fun guardarContagem(json: String?) {
-        preferencias.edit { if (json == null) it.remove(Chaves.contagem) else it[Chaves.contagem] = json }
+    /** `dono`: quem está contando. É ele que reencontra a contagem se a sessão vencer no meio. */
+    suspend fun guardarContagem(json: String?, dono: String? = null) {
+        preferencias.edit {
+            if (json == null) {
+                it.remove(Chaves.contagem)
+                it.remove(Chaves.contagemDe)
+            } else {
+                it[Chaves.contagem] = json
+                if (dono != null) it[Chaves.contagemDe] = dono
+            }
+        }
+    }
+
+    /** Entrou alguém neste celular: a contagem pela metade só continua se for dele. */
+    suspend fun descartarContagemDeOutros(usuarioId: String) {
+        preferencias.edit {
+            if (it[Chaves.contagemDe] != usuarioId) {
+                it.remove(Chaves.contagem)
+                it.remove(Chaves.contagemDe)
+            }
+        }
     }
 
     val empresa: Flow<EmpresaLembrada?> = preferencias.data.map { p ->
@@ -118,13 +138,16 @@ class PreferenciasApp(private val preferencias: DataStore<Preferences>) {
         preferencias.edit { it[Chaves.tecnicos] = lista.joinToString("\n") { (id, nome) -> id + "\t" + nome.replace('\n', ' ').replace('\t', ' ') } }
     }
 
+    /**
+     * O que veio do servidor sai com a pessoa. A contagem pela metade fica, como a
+     * fila de envio: é trabalho feito neste celular, e não existe em outro lugar.
+     */
     suspend fun esquecerSincronizacao() {
         preferencias.edit {
             it.remove(Chaves.sincronizadoEm)
             it.remove(Chaves.tecnicos)
             it.remove(Chaves.estoque)
             it.remove(Chaves.estoqueEm)
-            it.remove(Chaves.contagem)
         }
     }
 }

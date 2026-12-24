@@ -7,6 +7,7 @@ import br.com.selebi.app.nucleo.banco.PosicaoEntidade
 import br.com.selebi.app.nucleo.dados.Ponto
 import br.com.selebi.app.nucleo.dados.ponto
 import br.com.selebi.app.nucleo.modelo.Campo
+import br.com.selebi.app.nucleo.modelo.Coordenada
 import br.com.selebi.app.nucleo.modelo.ModoRastreio
 import br.com.selebi.app.nucleo.util.Datas
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -73,6 +74,7 @@ class MotorRastreioIos(private val memoria: MemoriaRastreio) : MotorRastreio {
                     g.activityType = CLActivityTypeAutomotiveNavigation
                 }
                 ModoRastreio.ECO -> {
+                    AvisoDeChegadaIos.tirar()
                     g.desiredAccuracy = kCLLocationAccuracyHundredMeters
                     g.distanceFilter = 25.0
                     g.activityType = CLActivityTypeOther
@@ -96,6 +98,7 @@ class MotorRastreioIos(private val memoria: MemoriaRastreio) : MotorRastreio {
             laco?.cancel()
             estado = null
             ultimoGuardadoMs = null
+            AvisoDeChegadaIos.tirar()
             // O que não subiu fica no banco, e o envio da fila leva quando der.
             nucleo?.agendador?.agendar()
         }
@@ -109,14 +112,15 @@ class MotorRastreioIos(private val memoria: MemoriaRastreio) : MotorRastreio {
             return
         }
         val p = ponto(local)
-        guardar(
-            atual,
-            p.latitude,
-            p.longitude,
-            p.precisao?.toFloat(),
-            local.speed.takeIf { it >= 0 }?.toFloat(),
-            forcar = false,
-        )
+        val velocidade = local.speed.takeIf { it >= 0 }?.toFloat()
+        conferirChegada(atual, p, velocidade)
+        guardar(atual, p.latitude, p.longitude, p.precisao?.toFloat(), velocidade, forcar = false)
+    }
+
+    private fun conferirChegada(atual: EstadoRastreio, p: Ponto, velocidade: Float?) {
+        val chegou = nucleo?.rastreador
+            ?.chegou(atual, Coordenada(p.latitude, p.longitude), p.precisao?.toFloat(), velocidade, Datas.agoraMs())
+        if (chegou == true) AvisoDeChegadaIos.mostrar(atual)
     }
 
     private fun guardar(
@@ -166,6 +170,8 @@ class MotorRastreioIos(private val memoria: MemoriaRastreio) : MotorRastreio {
         if (Datas.agoraMs() - ultimo < atual.modo.guardarACadaMs) return
         val local = gerente?.location ?: return
         val p = ponto(local)
+        // É aqui que o iPhone parado na porta do cliente conta o tempo da chegada.
+        conferirChegada(atual, p, 0f)
         guardar(atual, p.latitude, p.longitude, p.precisao?.toFloat(), 0f, forcar = false)
     }
 

@@ -24,7 +24,13 @@ import kotlin.uuid.Uuid
 
 /** Uma linha da contagem pela metade, como fica guardada no celular. */
 @Serializable
-data class LinhaContada(val itemId: String, val contado: String, val ean: String? = null)
+data class LinhaContada(
+    val itemId: String,
+    val contado: String,
+    val ean: String? = null,
+    /** Quando este número foi contado. O que entrar ou sair depois disso não se perde, mesmo que a contagem suba à noite. */
+    val em: Long? = null,
+)
 
 @Serializable
 data class ContagemGuardada(val idCliente: String, val linhas: List<LinhaContada> = emptyList())
@@ -73,7 +79,7 @@ class EstoqueRepository(
 
     /** Registra o material usado: desconta do estoque quando subir. */
     suspend fun registrar(ordem: Ordem, item: ItemEstoque, quantidade: Double, observacao: String? = null): String? {
-        val usuario = sessao.usuario ?: return "Sua sessão acabou. Entre de novo."
+        val usuario = sessao.usuarioAtual() ?: return "Sua sessão acabou. Entre de novo."
         podeMexer(ordem)?.let { return it }
         if (quantidade <= 0 || quantidade > RegrasEstoque.QUANTIDADE_MAXIMA) return "Diga a quantidade usada (maior que zero)."
         enfileirar(
@@ -99,18 +105,15 @@ class EstoqueRepository(
     }
 
     /**
-     * Corrige a quantidade. Material que ainda não subiu é trocado na própria
-     * fila (sai o registro antigo, entra o novo): o servidor recebe um só.
+     * Corrige a quantidade. Material que nunca saiu do celular muda na própria
+     * fila; o que já saiu (mesmo sem resposta) recebe a correção pelo mesmo id.
      */
     suspend fun corrigir(ordem: Ordem, material: MaterialUsado, quantidade: Double): String? {
-        val usuario = sessao.usuario ?: return "Sua sessão acabou. Entre de novo."
+        val usuario = sessao.usuarioAtual() ?: return "Sua sessão acabou. Entre de novo."
         podeMexer(ordem)?.let { return it }
         if (quantidade <= 0 || quantidade > RegrasEstoque.QUANTIDADE_MAXIMA) return "Para tirar o material, use a lixeira."
         val q = RegrasEstoque.arredondar(quantidade)
-        if (material.pendente) {
-            fila.descartar(material.id)
-            enfileirar(ordem.id, usuario.id, MaterialNaFila("registrar", material.itemId, material.nome, material.unidade, q, material.observacao))
-        } else {
+        if (!fila.corrigirSeNaoSaiu(material.id, q)) {
             enfileirar(ordem.id, usuario.id, MaterialNaFila("corrigir", material.itemId, material.nome, material.unidade, q, materialId = material.id))
         }
         return null
@@ -118,11 +121,9 @@ class EstoqueRepository(
 
     /** Tira o material da OS: o que tinha saído volta para o estoque. */
     suspend fun remover(ordem: Ordem, material: MaterialUsado): String? {
-        val usuario = sessao.usuario ?: return "Sua sessão acabou. Entre de novo."
+        val usuario = sessao.usuarioAtual() ?: return "Sua sessão acabou. Entre de novo."
         podeMexer(ordem)?.let { return it }
-        if (material.pendente) {
-            fila.descartar(material.id)
-        } else {
+        if (!fila.descartarSeNaoSaiu(material.id)) {
             enfileirar(ordem.id, usuario.id, MaterialNaFila("remover", material.itemId, material.nome, material.unidade, materialId = material.id))
         }
         return null
@@ -150,14 +151,18 @@ class EstoqueRepository(
     }
 
     suspend fun guardarContagem(c: ContagemGuardada) =
-        preferencias.guardarContagem(json.encodeToString(ContagemGuardada.serializer(), c))
+        preferencias.guardarContagem(json.encodeToString(ContagemGuardada.serializer(), c), dono = sessao.usuario?.id)
 
     suspend fun recomecarContagem() = preferencias.guardarContagem(null)
 
     /** Fecha a contagem: vai para a fila (o servidor ajusta o saldo de cada item contado) e o rascunho some. */
     suspend fun enviarContagem(c: ContagemGuardada, observacao: String?): String? {
-        val usuario = sessao.usuario ?: return "Sua sessão acabou. Entre de novo."
-        val linhas = c.linhas.mapNotNull { l -> RegrasEstoque.contado(l.contado)?.let { LinhaContagemDto(l.itemId, it, l.ean) } }
+        val usuario = sessao.usuarioAtual() ?: return "Sua sessão acabou. Entre de novo."
+        val linhas = c.linhas.mapNotNull { l ->
+            RegrasEstoque.contado(l.contado)?.let { n ->
+                LinhaContagemDto(l.itemId, n, l.ean, contadoEm = l.em?.let { Instant.fromEpochMilliseconds(it).toString() })
+            }
+        }
         if (linhas.isEmpty()) return "Conte pelo menos um item."
         val pedido = ContagemPedido(c.idCliente, linhas, observacao?.trim()?.take(300)?.ifBlank { null })
         fila.enfileirar(

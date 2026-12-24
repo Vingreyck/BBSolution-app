@@ -1,14 +1,18 @@
 package br.com.selebi.app.funcionalidade.execucao
 
 import br.com.selebi.app.nucleo.modelo.AcaoOs
+import br.com.selebi.app.nucleo.modelo.Campo
 import br.com.selebi.app.nucleo.modelo.Envio
 import br.com.selebi.app.nucleo.modelo.EsperaEnvio
 import br.com.selebi.app.nucleo.modelo.ItemChecklist
 import br.com.selebi.app.nucleo.modelo.MotivoEspera
 import br.com.selebi.app.nucleo.modelo.Ordem
 import br.com.selebi.app.nucleo.modelo.RegrasEstoque
+import br.com.selebi.app.nucleo.modelo.RegrasOs
+import br.com.selebi.app.nucleo.modelo.Resposta
 import br.com.selebi.app.nucleo.modelo.StatusOs
 import br.com.selebi.app.nucleo.modelo.TipoEnvio
+import br.com.selebi.app.nucleo.modelo.TipoResposta
 
 /*
  * O roteiro da execução — o wizard sem tela, para ser testado em
@@ -90,6 +94,81 @@ object Roteiro {
         return null
     }
 
+    // --- o que a tela faz sozinha ----------------------------------------------
+
+    /** Quanto a tela espera antes de passar sozinha: o tempo de ler a barra e tocar para ficar. */
+    const val PAUSA_DO_AVANCO_MS = 900
+
+    /** O que se responde com um toque só. Número, texto, lista e serial podem estar pela metade. */
+    private val DE_UM_TOQUE = setOf(TipoResposta.SIM_NAO, TipoResposta.CHECK, TipoResposta.ESCOLHA)
+
+    private val SE_SIM = Regex("^\\s*se sim\\b", RegexOption.IGNORE_CASE)
+    private val PEDE_FOTO = Regex("\\bfoto", RegexOption.IGNORE_CASE)
+    private val OUTRO = Regex("^\\s*outr[oa]s?\\b", RegexOption.IGNORE_CASE)
+    private val PEDE_EXPLICACAO = Regex("observa[çc][ãa]o|descrev|expli(que|car)|anot[ea]", RegexOption.IGNORE_CASE)
+
+    /**
+     * Para onde a tela vai sozinha depois deste toque; nulo para ficar no item.
+     *
+     * Só passa o toque que **termina** o item: resposta dada, sem foto nem
+     * observação faltando. Quem volta a um item já cumprido para corrigir fica
+     * nele, a não ser que esteja consertando o toque que acabou de dar
+     * (`corrigindo`).
+     *
+     * O destino é o próximo que ainda não está feito, sempre para a frente. Sem
+     * nenhum, o passo depois do checklist: os materiais ou a revisão, que lista
+     * o que ficou para trás.
+     */
+    fun avancoSozinho(ordem: Ordem, passo: Int, item: ItemChecklist, valor: Resposta?, corrigindo: Boolean = false): Int? {
+        if (!podeResponder(ordem) || valor == null || item.tipoResposta !in DE_UM_TOQUE) return null
+        val indice = ordem.checklist.indexOfFirst { it.id == item.id }
+        // O toque que chega atrasado, com o item já saindo da tela, não conta.
+        if (indice < 0 || passo != indice + 1) return null
+        val atual = ordem.checklist[indice]
+        if (atual.concluido && !corrigindo) return null
+        val fotos = ordem.fotosDo(item.id).size
+        // Responder tira o item da visita de volta: aqui ele conta só pelo que tem.
+        if (!RegrasOs.cumprido(atual, valor, fotos, agendar = false) || pedeMais(atual, valor, fotos)) return null
+        val proximo = (indice + 1..ordem.checklist.lastIndex).firstOrNull { !ordem.checklist[it].concluido }
+        return (proximo ?: ordem.checklist.size) + 1
+    }
+
+    /**
+     * O item já está cumprido, mas ainda sobra o que escrever ou fotografar? A tela não
+     * pode sair antes disso:
+     *  - "Outro" e "Outra" pedem que se diga qual;
+     *  - a ajuda pede uma foto ou uma explicação que o item não cobra. Em "Algum módulo
+     *    com dano?", ela diz "Se sim, fotografe e descreva na observação".
+     */
+    private fun pedeMais(item: ItemChecklist, valor: Resposta, fotos: Int): Boolean {
+        if (valor is Resposta.Texto && OUTRO.containsMatchIn(valor.valor) && item.observacao.isNullOrBlank()) return true
+        val ajuda = item.ajuda ?: return false
+        if (SE_SIM.containsMatchIn(ajuda) && valor == Resposta.Marcado(false)) return false
+        return (fotos == 0 && PEDE_FOTO.containsMatchIn(ajuda)) ||
+            (item.observacao.isNullOrBlank() && PEDE_EXPLICACAO.containsMatchIn(ajuda))
+    }
+
+    /** O fim da frase da barra: "Item cumprido · indo para o item 7". */
+    fun recadoDoAvanco(destino: Passo): String = when (destino) {
+        Passo.Chegada -> "indo para a chegada"
+        Passo.Materiais -> "indo para os materiais"
+        Passo.Conclusao -> "indo para a revisão"
+        is Passo.Item -> "indo para o item ${destino.numero}"
+    }
+
+    /** O título do lembrete de quem está a caminho e já chegou perto. */
+    fun textoPerto(metros: Int): String =
+        if (metros < 50) "Você está no local do cliente" else "Você está a ${Campo.metros(metros)} do cliente"
+
+    /** Quantas fotos este item ainda pede agora. Nenhuma fora de atendimento. */
+    fun fotosQueFaltam(ordem: Ordem, itemId: String): Int {
+        val item = ordem.checklist.firstOrNull { it.id == itemId } ?: return 0
+        return if (podeResponder(ordem)) RegrasOs.fotosQueFaltam(item, ordem.fotosDo(itemId).size) else 0
+    }
+
+    /** Tirada mais uma, ainda falta outra? É quando a câmera abre de novo sozinha. */
+    fun faltaFotoDepoisDesta(ordem: Ordem, itemId: String): Boolean = fotosQueFaltam(ordem, itemId) > 1
+
     /** O checklist agrupado por seção, com o passo de cada item — o índice do wizard. */
     fun secoes(ordem: Ordem): List<Pair<String?, List<Pair<Int, ItemChecklist>>>> {
         val grupos = mutableListOf<Pair<String?, MutableList<Pair<Int, ItemChecklist>>>>()
@@ -128,7 +207,7 @@ object Roteiro {
         val sozinho = if (sobeComAppFechado) "" else " Deixe o BB-Selebi aberto."
         return when {
             envios.isEmpty() -> "Tudo o que você fez nesta OS já está no BB-Selebi."
-            esperando == 0 -> "O servidor recusou o que está abaixo. Veja o motivo e descarte."
+            esperando == 0 -> "O servidor recusou o que está abaixo. Veja o motivo, corrija e tente de novo, ou descarte."
             !online -> if (sobeComAppFechado) {
                 "Sem sinal agora. $guardado e sobe sozinho quando a conexão voltar — mesmo com o app fechado."
             } else {
@@ -143,6 +222,14 @@ object Roteiro {
                 "O sinal está fraco e o envio não completou. $guardado e o app tenta de novo sozinho.$sozinho"
             else -> if (sobeComAppFechado) "Subindo. Não precisa esperar com o app aberto." else "Subindo. Deixe o BB-Selebi aberto até terminar."
         }
+    }
+
+    /** O recado da tela de fim enquanto há o que subir. Só o Android sobe com o app fechado. */
+    fun recadoDoFim(online: Boolean, sobeComAppFechado: Boolean): String = when {
+        online && sobeComAppFechado -> "Subindo para o BB-Selebi. Pode guardar o celular."
+        online -> "Subindo para o BB-Selebi. Deixe o app aberto até terminar."
+        sobeComAppFechado -> "Está tudo guardado no celular e sobe sozinho quando o sinal voltar, mesmo com o app fechado."
+        else -> "Está tudo guardado no celular. Abra o BB-Selebi quando tiver sinal, e o que falta sobe."
     }
 
     /** Uma linha da fila em palavras: "Foto · Disjuntor do padrão — amperagem". */

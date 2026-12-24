@@ -156,8 +156,12 @@ fun FolhaIndice(ordem: Ordem, passoAtual: Int, aoIr: (Int) -> Unit, aoFechar: ()
             }
             item {
                 HorizontalDivider(Modifier.padding(top = 8.dp))
-                LinhaIndice("Revisão e conclusão", null, passoAtual == ordem.checklist.size + 1, cumprido = null, icone = Icons.Outlined.Flag) {
-                    aoIr(ordem.checklist.size + 1)
+                // Pelo roteiro, e não contando os itens: o passo Materiais fica entre eles e a conclusão.
+                val passos = Roteiro.passos(ordem)
+                val materiais = passos.indexOf(Passo.Materiais)
+                if (materiais >= 0) LinhaIndice("Materiais", null, passoAtual == materiais, cumprido = null) { aoIr(materiais) }
+                LinhaIndice("Revisão e conclusão", null, passoAtual == passos.lastIndex, cumprido = null, icone = Icons.Outlined.Flag) {
+                    aoIr(passos.lastIndex)
                 }
             }
         }
@@ -203,7 +207,7 @@ private fun LinhaIndice(
 
 /**
  * O que está só neste celular. Esperando sinal não precisa de nada; o que o
- * servidor recusou mostra o porquê e sai com "Descartar".
+ * servidor recusou mostra o porquê, e a pessoa tenta de novo ou descarta.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -215,6 +219,7 @@ fun FolhaFila(
     aoEnviarAgora: () -> Unit,
     aoFechar: () -> Unit,
     espera: EsperaEnvio? = null,
+    aoTentarDeNovo: (List<String>) -> Unit = {},
 ) {
     val c = SelebiTema.cores
     val esperando = envios.count { !it.recusado }
@@ -231,6 +236,16 @@ fun FolhaFila(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+            val recusados = envios.filter { it.recusado }
+            if (recusados.size > 1) {
+                item {
+                    OutlinedButton(
+                        onClick = { aoTentarDeNovo(recusados.map { it.id }) },
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) { Text("Tentar os ${recusados.size} de novo") }
                 }
             }
             items(envios, key = { it.id }) { envio ->
@@ -257,8 +272,13 @@ fun FolhaFila(
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             if (envio.recusado) {
-                                TextButton(onClick = { aoDescartar(envio.id) }, contentPadding = PaddingValues(0.dp)) {
-                                    Text("Descartar")
+                                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                    TextButton(onClick = { aoTentarDeNovo(listOf(envio.id)) }, contentPadding = PaddingValues(0.dp)) {
+                                        Text("Tentar de novo")
+                                    }
+                                    TextButton(onClick = { aoDescartar(envio.id) }, contentPadding = PaddingValues(0.dp)) {
+                                        Text("Descartar")
+                                    }
                                 }
                             }
                         }

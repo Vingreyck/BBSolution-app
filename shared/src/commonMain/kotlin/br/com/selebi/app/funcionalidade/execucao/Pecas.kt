@@ -1,5 +1,8 @@
 package br.com.selebi.app.funcionalidade.execucao
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -7,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -24,16 +28,24 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import br.com.selebi.app.nucleo.design.componentes.Aviso
+import br.com.selebi.app.nucleo.design.componentes.TipoAviso
 import br.com.selebi.app.nucleo.design.tema.SelebiTema
+import br.com.selebi.app.nucleo.modelo.Ordem
+import br.com.selebi.app.nucleo.modelo.StatusOs
 
 /*
  * Peças comuns aos passos do wizard: a opção grande de tocar, a dica do item
@@ -112,6 +124,13 @@ fun Dica(texto: String, modifier: Modifier = Modifier) {
     }
 }
 
+/** A caminho e já perto: lembra do "Cheguei", fácil de esquecer com o cliente esperando na porta. */
+@Composable
+fun AvisoPerto(ordem: Ordem, metros: Int?) {
+    if (metros == null || ordem.status != StatusOs.EM_DESLOCAMENTO) return
+    Aviso("Já chegou? Toque em \"Cheguei\" para começar o atendimento.", TipoAviso.INFO, titulo = Roteiro.textoPerto(metros))
+}
+
 /**
  * A barra de baixo de cada passo: o que falta (quando falta) e os botões.
  * Fica acima da barra de navegação do Android, com sombra, para não se
@@ -122,6 +141,8 @@ fun BarraDoPasso(
     modifier: Modifier = Modifier,
     aviso: String? = null,
     avisoPositivo: Boolean = false,
+    /** A tela vai sair daqui sozinha: um fio enche no alto da barra enquanto ela espera. */
+    passandoSozinho: Boolean = false,
     botoes: @Composable RowScope.() -> Unit,
 ) {
     val c = SelebiTema.cores
@@ -142,7 +163,22 @@ fun BarraDoPasso(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) { botoes() }
         }
+        if (passandoSozinho) FioDaPausa()
     }
+}
+
+/** Por cima da linha da barra, sem empurrar nada: enche no tempo da pausa. */
+@Composable
+private fun FioDaPausa() {
+    val cor = SelebiTema.cores.sucesso
+    val cheio = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { cheio.animateTo(1f, tween(Roteiro.PAUSA_DO_AVANCO_MS, easing = LinearEasing)) }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(3.dp)
+            .drawBehind { drawRect(cor, size = Size(size.width * cheio.value, size.height)) },
+    )
 }
 
 /** Espaço no fim da rolagem, para o último campo não ficar debaixo da barra. */

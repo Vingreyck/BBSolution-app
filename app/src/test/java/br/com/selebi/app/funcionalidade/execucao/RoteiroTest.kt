@@ -3,10 +3,16 @@ package br.com.selebi.app.funcionalidade.execucao
 import br.com.selebi.app.amostras.AmostrasExecucao
 import br.com.selebi.app.nucleo.modelo.AcaoOs
 import br.com.selebi.app.nucleo.modelo.Envio
+import br.com.selebi.app.nucleo.modelo.AnexoOs
 import br.com.selebi.app.nucleo.modelo.EsperaEnvio
+import br.com.selebi.app.nucleo.modelo.ExigeObservacao
+import br.com.selebi.app.nucleo.modelo.ItemChecklist
 import br.com.selebi.app.nucleo.modelo.MotivoEspera
+import br.com.selebi.app.nucleo.modelo.Ordem
+import br.com.selebi.app.nucleo.modelo.Resposta
 import br.com.selebi.app.nucleo.modelo.StatusOs
 import br.com.selebi.app.nucleo.modelo.TipoEnvio
+import br.com.selebi.app.nucleo.modelo.TipoResposta
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -73,6 +79,147 @@ class RoteiroTest {
         assertNull(Roteiro.proximoPendente(pronta, depoisDe = 3))
     }
 
+    // --- passar sozinho para o próximo item ------------------------------------
+
+    private val sim = Resposta.Marcado(true)
+    private val nao = Resposta.Marcado(false)
+
+    private fun item(
+        id: String,
+        tipo: TipoResposta = TipoResposta.SIM_NAO,
+        feito: Boolean = false,
+        fotosMinimas: Int = 0,
+        ajuda: String? = null,
+        observacao: String? = null,
+        exige: ExigeObservacao = ExigeObservacao.NAO,
+        obrigatorio: Boolean = true,
+    ) = ItemChecklist(
+        id, 0, "Item $id", obrigatorio = obrigatorio, concluido = feito, observacao = observacao, ajuda = ajuda,
+        tipoResposta = tipo, fotosMinimas = fotosMinimas, exigeObservacao = exige,
+    )
+
+    private fun os(vararg itens: ItemChecklist): Ordem = emCampo.copy(checklist = itens.toList(), anexos = emptyList())
+
+    private fun Ordem.comFoto(itemId: String) = copy(anexos = anexos + AnexoOs("foto-$itemId-${anexos.size}", itemId, "foto", null))
+
+    private fun avanco(ordem: Ordem, itemId: String, valor: Resposta?, passo: Int = ordem.checklist.indexOfFirst { it.id == itemId } + 1) =
+        Roteiro.avancoSozinho(ordem, passo, ordem.checklist.first { it.id == itemId }, valor)
+
+    @Test
+    fun `o toque que cumpre o item leva ao proximo, seja sim ou nao`() {
+        val ordem = os(item("a"), item("b"), item("c"))
+        assertEquals(2, avanco(ordem, "a", sim))
+        assertEquals(2, avanco(ordem, "a", nao))
+        val outros = os(item("a", TipoResposta.CHECK), item("b", TipoResposta.ESCOLHA), item("c"))
+        assertEquals(2, avanco(outros, "a", sim))
+        assertEquals(3, avanco(outros, "b", Resposta.Texto("Bipolar")))
+    }
+
+    @Test
+    fun `pula os que ja estao cumpridos, para em opcional que falta, e nunca volta sozinho`() {
+        assertEquals(4, avanco(os(item("a"), item("b"), item("c", feito = true), item("d")), "b", sim))
+        assertEquals(3, avanco(os(item("a"), item("b"), item("c", obrigatorio = false)), "b", sim))
+        // O "a" ficou para trás: vai para a revisão, que lista o que falta, e não de volta para ele.
+        assertEquals(4, avanco(os(item("a"), item("b"), item("c", feito = true)), "b", sim))
+    }
+
+    @Test
+    fun `no fim do checklist vai para os materiais, ou para a revisao`() {
+        val vistoria = os(item("a", feito = true), item("b"))
+        assertEquals(Passo.Conclusao, Roteiro.passos(vistoria)[avanco(vistoria, "b", sim)!!])
+        val instalacao = AmostrasExecucao.instalacaoParaConcluir().copy(checklist = vistoria.checklist)
+        assertEquals(Passo.Materiais, Roteiro.passos(instalacao)[avanco(instalacao, "b", sim)!!])
+    }
+
+    @Test
+    fun `com foto ou observacao faltando, fica no item`() {
+        val ordem = os(item("a", fotosMinimas = 1), item("b", exige = ExigeObservacao.SEMPRE), item("c"))
+        assertNull(avanco(ordem, "a", sim))
+        assertNull(avanco(ordem, "b", nao))
+        // Quem fotografou antes de responder já terminou o item no toque.
+        assertEquals(2, avanco(ordem.comFoto("a"), "a", sim))
+    }
+
+    @Test
+    fun `so passa sozinho o que se responde com um toque`() {
+        val tipos = listOf(TipoResposta.NUMERO, TipoResposta.TEXTO, TipoResposta.MULTIPLA, TipoResposta.SERIAL, TipoResposta.FOTO)
+        val valores = listOf(Resposta.Numero(4.0), Resposta.Texto("x"), Resposta.Lista(listOf("x")), Resposta.Lista(listOf("ABCD")), sim)
+        tipos.zip(valores).forEach { (tipo, valor) ->
+            assertNull(tipo.name, avanco(os(item("a", tipo), item("b")).comFoto("a"), "a", valor))
+        }
+    }
+
+    @Test
+    fun `corrigir ou desmarcar nao passa sozinho`() {
+        val ordem = os(item("a", feito = true), item("b", TipoResposta.CHECK), item("c"))
+        assertNull(avanco(ordem, "a", nao))
+        assertNull(avanco(ordem, "b", null))
+        // Consertar o toque que acabou de dar é outra coisa: a pessoa está indo para a frente.
+        assertEquals(2, Roteiro.avancoSozinho(ordem, 1, ordem.checklist[0], nao, corrigindo = true))
+    }
+
+    @Test
+    fun `item que estava na visita de volta so passa quando a resposta o termina`() {
+        val guardado = item("a", fotosMinimas = 1).copy(permiteAgendar = true, agendar = true)
+        val ordem = os(guardado, item("b"))
+        assertNull(avanco(ordem, "a", sim))
+        assertEquals(2, avanco(ordem.comFoto("a"), "a", sim))
+    }
+
+    @Test
+    fun `fica quando a ajuda pede foto ou explicacao que o item nao cobra`() {
+        val dano = "Se sim, fotografe e descreva na observação."
+        val ordem = os(item("a", ajuda = dano), item("b"))
+        assertNull(avanco(ordem, "a", sim))
+        assertNull("só a foto não basta", avanco(ordem.comFoto("a"), "a", sim))
+        val pronto = os(item("a", ajuda = dano, observacao = "trinca no módulo 3"), item("b")).comFoto("a")
+        assertEquals(2, avanco(pronto, "a", sim))
+        // "Se sim": quem respondeu "não" já terminou.
+        assertEquals(2, avanco(ordem, "a", nao))
+        // Ajuda que só explica não segura ninguém.
+        val explica = "Voltaram depois de instalados: telhas quebradas e infiltração de água."
+        assertEquals(2, avanco(os(item("a", ajuda = explica), item("b")), "a", sim))
+    }
+
+    @Test
+    fun `escolher outro espera a pessoa escrever qual`() {
+        val ordem = os(item("a", TipoResposta.ESCOLHA), item("b"))
+        assertNull(avanco(ordem, "a", Resposta.Texto("Outra")))
+        assertNull(avanco(ordem, "a", Resposta.Texto("Outro equipamento")))
+        assertEquals(2, avanco(os(item("a", TipoResposta.ESCOLHA, observacao = "Sofar"), item("b")), "a", Resposta.Texto("Outra")))
+        assertEquals(2, avanco(ordem, "a", Resposta.Texto("Growatt")))
+    }
+
+    @Test
+    fun `fora de atendimento, ou com a tela ja em outro passo, nao passa`() {
+        val ordem = os(item("a"), item("b"), item("c"))
+        assertNull(avanco(ordem.copy(status = StatusOs.AGUARDANDO_PECA), "a", sim))
+        // O toque atrasado no item que está saindo da tela.
+        assertNull(avanco(ordem, "a", sim, passo = 2))
+    }
+
+    @Test
+    fun `a barra diz para onde vai`() {
+        val passos = Roteiro.passos(AmostrasExecucao.instalacaoParaConcluir())
+        assertEquals("indo para o item 2", Roteiro.recadoDoAvanco(passos[2]))
+        assertEquals("indo para os materiais", Roteiro.recadoDoAvanco(Passo.Materiais))
+        assertEquals("indo para a revisão", Roteiro.recadoDoAvanco(Passo.Conclusao))
+    }
+
+    // --- a câmera que abre de novo ----------------------------------------------
+
+    @Test
+    fun `a camera abre de novo enquanto faltar foto obrigatoria`() {
+        val ordem = os(item("a", TipoResposta.FOTO, fotosMinimas = 3), item("b"), item("c", TipoResposta.FOTO))
+        assertTrue(Roteiro.faltaFotoDepoisDesta(ordem, "a"))
+        assertTrue(Roteiro.faltaFotoDepoisDesta(ordem.comFoto("a"), "a"))
+        assertFalse("esta é a terceira", Roteiro.faltaFotoDepoisDesta(ordem.comFoto("a").comFoto("a"), "a"))
+        assertFalse("não pede foto", Roteiro.faltaFotoDepoisDesta(ordem, "b"))
+        assertFalse("pede uma só", Roteiro.faltaFotoDepoisDesta(ordem, "c"))
+        assertFalse(Roteiro.faltaFotoDepoisDesta(ordem.copy(status = StatusOs.AGUARDANDO_PECA), "a"))
+        assertFalse(Roteiro.faltaFotoDepoisDesta(ordem, "nao-existe"))
+    }
+
     @Test
     fun `indice agrupa por secao na ordem do modelo`() {
         val secoes = Roteiro.secoes(emCampo)
@@ -126,6 +273,15 @@ class RoteiroTest {
         // Subindo agora, sem espera.
         assertTrue(resumo(listOf(envio()), true, null, true).startsWith("Subindo."))
         assertTrue(resumo(listOf(envio()), true, null, false).endsWith("aberto até terminar."))
+    }
+
+    @Test
+    fun `o recado do fim so manda guardar o celular onde o envio segue sozinho`() {
+        assertTrue(Roteiro.recadoDoFim(online = true, sobeComAppFechado = true).contains("Pode guardar o celular"))
+        assertTrue(Roteiro.recadoDoFim(online = false, sobeComAppFechado = true).contains("mesmo com o app fechado"))
+        // iPhone: o envio para com o app fechado, e dizer o contrário fazia a OS não chegar.
+        assertTrue(Roteiro.recadoDoFim(online = true, sobeComAppFechado = false).contains("Deixe o app aberto"))
+        assertTrue(Roteiro.recadoDoFim(online = false, sobeComAppFechado = false).contains("Abra o BB-Selebi quando tiver sinal"))
     }
 
     @Test

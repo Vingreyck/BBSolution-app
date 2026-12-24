@@ -176,7 +176,7 @@ class CopiaLocal(
                             itemId = dados.itemId,
                             categoria = dados.categoria,
                             capturadoEm = dados.capturadoEm,
-                            arquivoLocal = p.arquivo,
+                            arquivoLocal = arquivos.localizar(p.arquivo) ?: p.arquivo,
                             pendente = true,
                             enviadoPorId = p.usuarioId,
                         ),

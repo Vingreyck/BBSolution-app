@@ -120,7 +120,8 @@ actual fun rememberCamera(aoTirar: (marca: String, foto: OrigemFoto?) -> Unit): 
 /**
  * O vídeo, como a foto: pelo app de câmera do celular, que grava no endereço que
  * o app entrega. Sem permissão de câmera nem de microfone — a câmera do sistema
- * é quem grava. 30 s e qualidade média, para o arquivo subir pelo 4G do telhado.
+ * é quem grava. O Android só oferece a qualidade mínima (de MMS) ou a alta: fica a
+ * alta, e quem segura o tamanho são os 30 s e o teto de 45 MB.
  */
 private class GravarVideo : ActivityResultContract<Uri, Boolean>() {
     override fun createIntent(context: Context, input: Uri): Intent =

@@ -64,11 +64,16 @@ import br.com.selebi.app.nucleo.modelo.ItemEstoque
 import br.com.selebi.app.nucleo.modelo.RegrasEstoque
 import br.com.selebi.app.nucleo.plataforma.rememberLeitorCodigo
 import br.com.selebi.app.nucleo.vmDoNucleo
+import br.com.selebi.app.nucleo.util.Datas
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -92,48 +97,83 @@ data class EstadoContagem(
  * contado passa a ser o número contado. O que foi contado fica guardado no
  * celular até fechar — a loja inteira pode levar a tarde, sem sinal no fundo.
  */
-class ContagemViewModel(private val estoque: EstoqueRepository) : ViewModel() {
+class ContagemViewModel(
+    private val estoque: EstoqueRepository,
+    /** O escopo do app: o último número é gravado mesmo que a tela feche em seguida. */
+    private val escopoDoApp: CoroutineScope? = null,
+) : ViewModel() {
     private val eventos = Channel<String>(Channel.BUFFERED)
     val mensagens: Flow<String> = eventos.receiveAsFlow()
 
-    val estado: StateFlow<EstadoContagem> = combine(estoque.itens, estoque.contagem) { itens, c ->
-        EstadoContagem(true, itens, c)
+    /**
+     * A contagem de agora. A tela lê e escreve aqui, e o celular grava atrás, na ordem.
+     * Passando pelo arquivo a cada letra, quem digitava depressa perdia algarismo.
+     */
+    private val contagem = MutableStateFlow<ContagemGuardada?>(null)
+    private var enviando = false
+
+    val estado: StateFlow<EstadoContagem> = combine(estoque.itens, contagem) { itens, c ->
+        EstadoContagem(c != null, itens, c ?: ContagemGuardada(""))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), EstadoContagem())
 
     init {
+        viewModelScope.launch { contagem.value = estoque.contagem.first() }
         viewModelScope.launch { estoque.atualizar() }
     }
 
-    private fun mudar(bloco: (ContagemGuardada) -> ContagemGuardada) = viewModelScope.launch {
-        estoque.guardarContagem(bloco(estado.value.contagem))
+    private fun noCelular(bloco: suspend CoroutineScope.() -> Unit) {
+        (escopoDoApp ?: viewModelScope).launch(Dispatchers.Main.immediate, block = bloco)
+    }
+
+    private fun mudar(bloco: (ContagemGuardada) -> ContagemGuardada) {
+        val nova = bloco(contagem.value ?: return)
+        contagem.value = nova
+        noCelular { estoque.guardarContagem(nova) }
     }
 
     /** +1 no item (sobe para o topo da lista). `ean`: código lido que o item ainda não tinha. */
     fun somar(item: ItemEstoque, ean: String? = null) = mudar { c ->
         val ja = c.linhas.firstOrNull { it.itemId == item.id }
         val atual = ja?.let { RegrasEstoque.contado(it.contado) } ?: 0.0
-        val nova = LinhaContada(item.id, RegrasEstoque.legivel(atual + 1).replace(".", ""), ja?.ean ?: ean)
+        val nova = LinhaContada(item.id, RegrasEstoque.legivel(atual + 1).replace(".", ""), ja?.ean ?: ean, em = Datas.agoraMs())
         c.copy(linhas = listOf(nova) + c.linhas.filterNot { it.itemId == item.id })
     }
 
     fun definir(itemId: String, texto: String) = mudar { c ->
-        c.copy(linhas = c.linhas.map { if (it.itemId == itemId) it.copy(contado = texto) else it })
+        c.copy(linhas = c.linhas.map { if (it.itemId == itemId) it.copy(contado = texto, em = Datas.agoraMs()) else it })
     }
 
     fun tirar(itemId: String) = mudar { c -> c.copy(linhas = c.linhas.filterNot { it.itemId == itemId }) }
 
-    fun recomecar() = viewModelScope.launch { estoque.recomecarContagem() }
+    fun recomecar() = noCelular {
+        estoque.recomecarContagem()
+        contagem.value = estoque.contagem.first()
+    }
 
     fun ler(lido: String): ItemEstoque? = RegrasEstoque.porCodigo(estado.value.itens, lido)
 
-    fun enviar(aoEnviar: () -> Unit) = viewModelScope.launch {
-        val erro = estoque.enviarContagem(estado.value.contagem, null)
-        if (erro != null) eventos.send(erro) else aoEnviar()
+    fun enviar(aoEnviar: () -> Unit) {
+        val fechada = contagem.value ?: return
+        if (enviando) return
+        enviando = true
+        noCelular {
+            try {
+                val erro = estoque.enviarContagem(fechada, null)
+                if (erro != null) {
+                    eventos.send(erro)
+                } else {
+                    contagem.value = estoque.contagem.first()
+                    aoEnviar()
+                }
+            } finally {
+                enviando = false
+            }
+        }
     }
 }
 
 @Composable
-fun ContagemTela(aoVoltar: (() -> Unit)?, vm: ContagemViewModel = vmDoNucleo { ContagemViewModel(it.estoque) }) {
+fun ContagemTela(aoVoltar: (() -> Unit)?, vm: ContagemViewModel = vmDoNucleo { ContagemViewModel(it.estoque, it.escopo) }) {
     val estado by vm.estado.collectAsStateWithLifecycle()
     val rodape = remember { SnackbarHostState() }
     var enviada by rememberSaveable { mutableStateOf(false) }

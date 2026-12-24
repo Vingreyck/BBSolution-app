@@ -12,6 +12,7 @@ import android.location.LocationManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -26,6 +27,7 @@ import br.com.selebi.app.nucleo.banco.PosicaoEntidade
 import br.com.selebi.app.nucleo.dados.AgendadorEnvio
 import br.com.selebi.app.nucleo.dados.ResultadoEnvio
 import br.com.selebi.app.nucleo.modelo.Campo
+import br.com.selebi.app.nucleo.modelo.Coordenada
 import br.com.selebi.app.nucleo.modelo.ModoRastreio
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +86,7 @@ class ServicoRastreamento : Service() {
         }
         val mudou = atual != estado
         estado = atual
+        if (atual.modo != ModoRastreio.DESLOCAMENTO) AvisoDeChegada.tirar(this)
         if (!promover(atual)) return START_NOT_STICKY
 
         if (intent != null && intent.hasExtra(EXTRA_LATITUDE)) {
@@ -168,14 +171,13 @@ class ServicoRastreamento : Service() {
             encerrar()
             return
         }
-        guardar(
-            atual,
-            local.latitude,
-            local.longitude,
-            if (local.hasAccuracy()) local.accuracy else null,
-            if (local.hasSpeed()) local.speed else null,
-            System.currentTimeMillis(),
-        )
+        val precisao = if (local.hasAccuracy()) local.accuracy else null
+        val velocidade = if (local.hasSpeed()) local.speed else null
+        val aqui = Coordenada(local.latitude, local.longitude)
+        if (nucleo.rastreador.chegou(atual, aqui, precisao, velocidade, SystemClock.elapsedRealtime())) {
+            AvisoDeChegada.mostrar(this, atual)
+        }
+        guardar(atual, local.latitude, local.longitude, precisao, velocidade, System.currentTimeMillis())
     }
 
     private fun guardar(
@@ -234,6 +236,7 @@ class ServicoRastreamento : Service() {
         pararDeOuvir()
         laco?.cancel()
         estado = null
+        AvisoDeChegada.tirar(this)
         agendador.agendar()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -263,7 +266,7 @@ class ServicoRastreamento : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val numero = estado?.numero?.let { "#" + it.toString().padStart(4, '0') }.orEmpty()
+        val numero = estado?.numeroFormatado.orEmpty()
         val cliente = estado?.cliente?.substringBefore(" (")?.trim().orEmpty()
         val texto = when (estado?.modo) {
             ModoRastreio.DESLOCAMENTO -> "A caminho de $cliente"

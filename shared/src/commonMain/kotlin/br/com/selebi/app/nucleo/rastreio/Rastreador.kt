@@ -2,10 +2,12 @@ package br.com.selebi.app.nucleo.rastreio
 
 import br.com.selebi.app.nucleo.dados.Localizacao
 import br.com.selebi.app.nucleo.dados.Ponto
+import br.com.selebi.app.nucleo.modelo.Coordenada
 import br.com.selebi.app.nucleo.modelo.ModoRastreio
 import br.com.selebi.app.nucleo.modelo.Ordem
 import br.com.selebi.app.nucleo.modelo.StatusOs
 import br.com.selebi.app.nucleo.modelo.Usuario
+import br.com.selebi.app.nucleo.modelo.lugarDoCliente
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,7 +19,27 @@ data class EstadoRastreio(
     val numero: Int,
     val cliente: String,
     val modo: ModoRastreio,
-)
+    /** Onde o cliente fica, para perceber a chegada. Nulo: já chegou, ou ninguém sabe onde é ainda. */
+    val destino: Coordenada? = null,
+) {
+    val numeroFormatado: String get() = "#" + numero.toString().padStart(4, '0')
+
+    companion object {
+        /**
+         * O estado de uma OS, igual venha ele do toque do técnico ou da conferência
+         * depois da sincronização: se saísse diferente, o GPS reiniciaria à toa.
+         */
+        fun de(ordem: Ordem, usuarioId: String, modo: ModoRastreio) = EstadoRastreio(
+            usuarioId = usuarioId,
+            ordemId = ordem.id,
+            numero = ordem.numero,
+            cliente = ordem.cliente.nome,
+            modo = modo,
+            // Depois do "Cheguei" o servidor para de mandar o lugar da visita anterior.
+            destino = ordem.lugarDoCliente.takeIf { modo == ModoRastreio.DESLOCAMENTO },
+        )
+    }
+}
 
 /**
  * O GPS de cada sistema: no Android, um serviço em primeiro plano com
@@ -51,6 +73,23 @@ class Rastreador(
     private val _ativo = MutableStateFlow(memoria.ler())
     val ativo: StateFlow<EstadoRastreio?> = _ativo.asStateFlow()
 
+    private val chegada = Chegada()
+
+    /** A caminho e já perto do cliente: a tela da OS lembra do "Cheguei". */
+    val perto: StateFlow<PertoDoCliente?> get() = chegada.perto
+
+    /**
+     * O motor passa aqui cada leitura do GPS, na thread principal. Verdadeiro na
+     * hora de perguntar "Chegou no cliente?" — quem mostra a pergunta é ele.
+     */
+    fun chegou(estado: EstadoRastreio, aqui: Coordenada, precisao: Float?, velocidade: Float?, agoraMs: Long): Boolean {
+        val perguntar = chegada.ler(estado, aqui, precisao, velocidade, agoraMs)
+        // O "Cheguei" corre em outra thread: a leitura que cruzou com ele já não vale nada.
+        if (_ativo.value == estado) return perguntar
+        chegada.esquecer()
+        return false
+    }
+
     /**
      * Liga (ou troca o modo). `primeiro` é o ponto que a ação acabou de pegar:
      * vai já, para o escritório não ficar em "esperando o GPS" — a lição do
@@ -62,6 +101,7 @@ class Rastreador(
         if (!localizacao.temPermissao()) return
         memoria.salvar(estado)
         _ativo.value = estado
+        if (estado.modo != ModoRastreio.DESLOCAMENTO) chegada.esquecer()
         motor.ligar(estado, primeiro)
     }
 
@@ -71,6 +111,7 @@ class Rastreador(
         if (ordemId != null && atual.ordemId != ordemId) return
         memoria.apagar()
         _ativo.value = null
+        chegada.esquecer()
         motor.desligar()
     }
 
@@ -99,14 +140,6 @@ class Rastreador(
             parar()
             return
         }
-        iniciar(
-            EstadoRastreio(
-                usuarioId = usuario.id,
-                ordemId = escolhida.id,
-                numero = escolhida.numero,
-                cliente = escolhida.cliente.nome,
-                modo = ModoRastreio.para(escolhida.status)!!,
-            ),
-        )
+        iniciar(EstadoRastreio.de(escolhida, usuario.id, ModoRastreio.para(escolhida.status)!!))
     }
 }

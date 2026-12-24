@@ -1,6 +1,9 @@
 package br.com.selebi.app.nucleo.modelo
 
 import br.com.selebi.app.funcionalidade.ordens.normalizar
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.plus
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
@@ -49,6 +52,23 @@ data class LinhaMaterial(
     val nome: String get() = usado?.nome ?: previsto!!.nome
     val unidade: String get() = usado?.unidade ?: previsto!!.unidade
 }
+
+/** Uma linha do "O que levar": o material somado de todas as OS do dia. */
+data class ParaLevar(
+    /** O item do estoque, ou o nome quando o kit cita algo que ainda não é item. */
+    val chave: String,
+    val nome: String,
+    val unidade: String,
+    val quantidade: Double,
+    /** O que o estoque diz que tem. Nulo quando não é item do estoque. */
+    val saldo: Double? = null,
+) {
+    /** Quanto o estoque fica devendo para esta carga. */
+    val falta: Double get() = saldo?.let { RegrasEstoque.arredondar((quantidade - it).coerceAtLeast(0.0)) } ?: 0.0
+}
+
+/** O material para carregar no carro: de que dia, para quantas OS e a lista. */
+data class CargaDoDia(val dia: LocalDate, val ordens: Int, val itens: List<ParaLevar>)
 
 /**
  * As contas do estoque no celular, sem tela: busca, leitor de código e o
@@ -134,6 +154,40 @@ object RegrasEstoque {
     /** Previstos com item do estoque e ainda não registrados — o "confirmar tudo". */
     fun previstosAConfirmar(ordem: Ordem): List<MaterialPrevisto> =
         linhas(ordem).filter { it.usado == null && it.previsto?.itemId != null }.mapNotNull { it.previsto }
+
+    /**
+     * O que esta pessoa precisa levar: o previsto das OS dela, somado item por item. Vale o dia
+     * de hoje; sem nada a levar hoje, o de amanhã, para quem carrega o carro na véspera.
+     *
+     * A OS que já está em atendimento não entra (o material dela já está lá), e o que já foi
+     * registrado como usado sai da conta.
+     */
+    fun oQueLevar(ordens: List<Ordem>, usuarioId: String?, hoje: LocalDate, estoque: List<ItemEstoque>): CargaDoDia? {
+        if (usuarioId == null) return null
+        val minhas = ordens.filter { it.aberta && it.status != StatusOs.EM_ANDAMENTO && it.responsavel?.id == usuarioId }
+        for (dia in listOf(hoje, hoje.plus(1, DateTimeUnit.DAY))) {
+            val porOrdem = minhas.filter { it.agendadaPara?.date == dia }.map(::previstoSemUso).filter { it.isNotEmpty() }
+            if (porOrdem.isEmpty()) continue
+            val itens = porOrdem.flatten()
+                .groupBy { it.itemId ?: (chave(it.nome) + "|" + chave(it.unidade)) }
+                .map { (chave, iguais) ->
+                    val p = iguais.first()
+                    ParaLevar(
+                        chave = chave,
+                        nome = p.nome,
+                        unidade = p.unidade,
+                        quantidade = arredondar(iguais.sumOf { it.quantidade }),
+                        saldo = p.itemId?.let { id -> estoque.firstOrNull { it.id == id }?.saldo },
+                    )
+                }
+            return CargaDoDia(dia, porOrdem.size, itens)
+        }
+        return null
+    }
+
+    private fun previstoSemUso(ordem: Ordem): List<MaterialPrevisto> = linhas(ordem).mapNotNull { l ->
+        l.previsto?.let { p -> p.copy(quantidade = arredondar(p.quantidade - (l.usado?.quantidade ?: 0.0))) }?.takeIf { it.quantidade > 0 }
+    }
 
     /** O wizard mostra o passo "Materiais"? Vistoria não usa material. */
     fun temPasso(ordem: Ordem): Boolean = ordem.tipo != TipoOs.VISTORIA

@@ -27,7 +27,10 @@ import br.com.selebi.app.nucleo.rede.Resultado
 import br.com.selebi.app.nucleo.rede.SelebiApi
 import br.com.selebi.app.nucleo.rede.paraJson
 import br.com.selebi.app.nucleo.util.Datas
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import kotlinx.datetime.Instant
@@ -71,6 +74,10 @@ class ExecucaoRepository(
 
     fun temLocalizacao(): Boolean = localizacao.temPermissao()
 
+    /** A caminho desta OS e já perto: a quantos metros do cliente. Nulo: longe, ou não dá para saber. */
+    fun metrosDoCliente(ordemId: String): Flow<Int?> =
+        rastreador.perto.map { perto -> perto?.takeIf { it.ordemId == ordemId }?.metros }.distinctUntilChanged()
+
     // --- ações ---------------------------------------------------------------
 
     suspend fun agir(
@@ -83,7 +90,7 @@ class ExecucaoRepository(
         /** Quem volta para o que ficou para depois ("agendar"). Só vale se há item marcado. */
         agendamento: AgendamentoPedido? = null,
     ): String? {
-        val usuario = sessao.usuario ?: return "Sua sessão acabou. Entre de novo."
+        val usuario = sessao.usuarioAtual() ?: return "Sua sessão acabou. Entre de novo."
         if (!RegrasOs.permitida(acao, ordem.status)) {
             return "Esta OS está \"${ordem.status.rotulo}\" — atualize a lista e confira."
         }
@@ -133,7 +140,7 @@ class ExecucaoRepository(
      * concluir, pausar ou não atender.
      */
     private fun rastrear(ordem: Ordem, acao: AcaoOs, usuarioId: String, ponto: Ponto?) {
-        fun estado(modo: ModoRastreio) = EstadoRastreio(usuarioId, ordem.id, ordem.numero, ordem.cliente.nome, modo)
+        fun estado(modo: ModoRastreio) = EstadoRastreio.de(ordem, usuarioId, modo)
         when (acao) {
             AcaoOs.DESLOCAMENTO -> rastreador.iniciar(estado(ModoRastreio.DESLOCAMENTO), ponto)
             AcaoOs.INICIAR, AcaoOs.RETOMAR -> rastreador.iniciar(estado(ModoRastreio.ECO), ponto)
@@ -158,7 +165,7 @@ class ExecucaoRepository(
         observacao: String? = null,
         agendar: Boolean? = null,
     ): String? {
-        val usuario = sessao.usuario ?: return "Sua sessão acabou. Entre de novo."
+        val usuario = sessao.usuarioAtual() ?: return "Sua sessão acabou. Entre de novo."
         if (ordem.status.encerrada) return "A OS já foi encerrada; o checklist não muda mais."
         val normalizado = when (val n = RegrasOs.normalizar(item, valor)) {
             is RegrasOs.Normalizado.Recusa -> return n.mensagem
@@ -193,12 +200,18 @@ class ExecucaoRepository(
      * Guarda a foto (reduzida e de pé) e põe na fila. Da câmera, com o GPS de
      * agora; da galeria, com o lugar e a hora que o EXIF da foto disser.
      */
-    suspend fun anexarFoto(ordem: Ordem, itemId: String?, origem: OrigemFoto, daCamera: Boolean): String? {
-        val usuario = sessao.usuario ?: return "Sua sessão acabou. Entre de novo."
-        if (ordem.status.encerrada) return "A OS já foi encerrada; não recebe mais foto."
+    suspend fun anexarFoto(ordem: Ordem, itemId: String?, origem: OrigemFoto, daCamera: Boolean): String? = coroutineScope {
+        val usuario = sessao.usuarioAtual() ?: return@coroutineScope "Sua sessão acabou. Entre de novo."
+        if (ordem.status.encerrada) return@coroutineScope "A OS já foi encerrada; não recebe mais foto."
         val id = novoId()
-        val foto = arquivos.prepararFoto(origem, ordem.id, id) ?: return "Não deu para abrir essa foto. Tente de novo."
-        val ponto = if (daCamera) localizacao.atual(limiteMs = 4_000) else null
+        // Os dois juntos: o GPS leva até 4 s, e quem tira três fotos seguidas espera por cada uma.
+        val lendoGps = if (daCamera) async { pontoDaFoto() } else null
+        val foto = arquivos.prepararFoto(origem, ordem.id, id)
+        if (foto == null) {
+            lendoGps?.cancel()
+            return@coroutineScope "Não deu para abrir essa foto. Tente de novo."
+        }
+        val ponto = lendoGps?.await()
         val dados = AnexoNaFila(
             categoria = "foto",
             itemId = itemId,
@@ -207,7 +220,25 @@ class ExecucaoRepository(
             longitude = ponto?.longitude ?: foto.longitude,
         )
         enfileirarAnexo(id, ordem.id, usuario.id, itemId, dados, foto.arquivo)
-        return null
+        null
+    }
+
+    /** O que o GPS respondeu na última foto. Ponto nulo: não respondeu. */
+    private class LeituraDaFoto(val quando: Long, val ponto: Ponto?)
+    private var ultimaLeitura: LeituraDaFoto? = null
+
+    /**
+     * Onde a foto foi tirada. As seguidas, do mesmo lugar, aproveitam o ponto da primeira,
+     * se ele era de agora: um ponto velho pode ser da estrada, e iria errado para todas.
+     *
+     * Com o GPS mudo (dentro de casa), cada foto tenta de novo, mas por pouco tempo: a
+     * câmera espera esta foto ser guardada para abrir para a próxima.
+     */
+    private suspend fun pontoDaFoto(): Ponto? {
+        val ultima = ultimaLeitura?.takeIf { Datas.agoraMs() - it.quando in 0 until PONTO_VALE_MS }
+        ultima?.ponto?.takeIf { it.recente }?.let { return it }
+        return localizacao.atual(if (ultima == null) GPS_DA_FOTO_MS else GPS_MUDO_MS)
+            .also { ultimaLeitura = LeituraDaFoto(Datas.agoraMs(), it) }
     }
 
     /**
@@ -215,11 +246,16 @@ class ExecucaoRepository(
      * Só nos itens que aceitam vídeo.
      */
     suspend fun anexarVideo(ordem: Ordem, itemId: String, origem: OrigemFoto): String? {
-        val usuario = sessao.usuario ?: return "Sua sessão acabou. Entre de novo."
+        val usuario = sessao.usuarioAtual() ?: return "Sua sessão acabou. Entre de novo."
         if (ordem.status.encerrada) return "A OS já foi encerrada; não recebe mais vídeo."
         if (ordem.checklist.firstOrNull { it.id == itemId }?.aceitaVideo != true) return "Este item não aceita vídeo — tire uma foto."
         val id = novoId()
         val arquivo = arquivos.guardarVideo(origem, ordem.id, id) ?: return "Não deu para guardar o vídeo. Grave de novo."
+        // O servidor recusaria, mas só depois de o celular subir o arquivo inteiro.
+        if (arquivos.tamanhoDe(arquivo) > ArquivosOs.VIDEO_MAXIMO) {
+            arquivos.apagar(arquivo)
+            return "O vídeo passou de 50 MB e não sobe. Grave um mais curto."
+        }
         val ponto = localizacao.atual(limiteMs = 4_000)
         val dados = AnexoNaFila(
             categoria = "video",
@@ -234,7 +270,7 @@ class ExecucaoRepository(
 
     /** A assinatura nova toma o lugar da que ainda não subiu. */
     suspend fun assinar(ordem: Ordem, desenho: ImageBitmap): String? {
-        val usuario = sessao.usuario ?: return "Sua sessão acabou. Entre de novo."
+        val usuario = sessao.usuarioAtual() ?: return "Sua sessão acabou. Entre de novo."
         if (ordem.status.encerrada) return "A OS já foi encerrada."
         ordem.anexos.filter { it.categoria == "assinatura" && it.pendente }.forEach { fila.descartar(it.id) }
         val id = novoId()
@@ -269,7 +305,7 @@ class ExecucaoRepository(
     // --- notas e fila --------------------------------------------------------
 
     suspend fun anotar(ordem: Ordem, texto: String): String? {
-        val usuario = sessao.usuario ?: return "Sua sessão acabou. Entre de novo."
+        val usuario = sessao.usuarioAtual() ?: return "Sua sessão acabou. Entre de novo."
         val limpo = texto.trim()
         if (limpo.isEmpty()) return "Escreva a nota."
         if (limpo.length > RegrasOs.NOTA_MAXIMO) return "A nota passou de ${RegrasOs.NOTA_MAXIMO} caracteres."
@@ -289,6 +325,9 @@ class ExecucaoRepository(
 
     /** O técnico viu a recusa e tira da fila. */
     suspend fun descartar(envioId: String) = fila.descartar(envioId)
+
+    /** O técnico resolveu o que faltava: manda de novo o que o servidor tinha recusado. */
+    suspend fun tentarDeNovo(envioIds: Collection<String>) = fila.tentarDeNovo(envioIds)
 
     /** "Tentar agora": põe a fila para andar sem esperar o próximo sinal. */
     fun enviarAgora() = fila.agendar()
@@ -342,4 +381,13 @@ class ExecucaoRepository(
     /** O id do celular: vai para o servidor e torna o reenvio seguro. */
     @OptIn(ExperimentalUuidApi::class)
     private fun novoId(): String = Uuid.random().toString()
+
+    private companion object {
+        /** Um minuto a pé dentro da casa do cliente ainda é o mesmo lugar no mapa. */
+        const val PONTO_VALE_MS = 60_000L
+        const val GPS_DA_FOTO_MS = 4_000L
+
+        /** O mesmo que leva para reduzir a foto: não atrasa ninguém. */
+        const val GPS_MUDO_MS = 1_000L
+    }
 }

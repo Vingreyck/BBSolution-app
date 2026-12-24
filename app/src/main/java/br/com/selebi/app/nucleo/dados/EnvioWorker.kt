@@ -51,7 +51,10 @@ class AgendadorWorkManager(
             // Já tem um envio esperando rede? Ele leva tudo o que estiver na fila
             // quando rodar — não precisa de outro.
             val infos = runCatching { trabalho.getWorkInfosForUniqueWork(EnvioWorker.NOME).get() }.getOrDefault(emptyList())
-            if (infos.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }) return@launch
+            // A não ser que já tenha falhado e esteja na espera crescente (30 s, 1 min… até
+            // horas): quem pediu agora quer agora, e um novo toma o lugar dele.
+            val naEspera = infos.any { it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount > 0 }
+            if (!naEspera && infos.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }) return@launch
 
             val pedido = OneTimeWorkRequestBuilder<EnvioWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
@@ -59,7 +62,8 @@ class AgendadorWorkManager(
                 .build()
             // "Anexar": se um envio está rodando agora, este roda logo depois e
             // pega o que entrou na fila no meio do caminho.
-            trabalho.enqueueUniqueWork(EnvioWorker.NOME, ExistingWorkPolicy.APPEND_OR_REPLACE, pedido)
+            val politica = if (naEspera) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE
+            trabalho.enqueueUniqueWork(EnvioWorker.NOME, politica, pedido)
         }
     }
 }

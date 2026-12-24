@@ -140,6 +140,16 @@ object RegrasOs {
     private fun fotosExigidas(item: ItemChecklist): Int =
         if (item.tipoResposta == TipoResposta.FOTO) maxOf(1, item.fotosMinimas) else item.fotosMinimas
 
+    /**
+     * Quantas fotos o item ainda pede. Nenhuma quando a explicação já vale no lugar
+     * delas, ou quando ele ficou para a visita de volta.
+     */
+    fun fotosQueFaltam(item: ItemChecklist, fotos: Int): Int = when {
+        item.permiteAgendar && item.agendar -> 0
+        item.exigeObservacao == ExigeObservacao.SEM_FOTO && !item.observacao.isNullOrBlank() -> 0
+        else -> (fotosExigidas(item) - fotos).coerceAtLeast(0)
+    }
+
     /** Tem resposta? Foto não tem: é anexo. */
     private fun respondido(item: ItemChecklist, valor: Resposta?): Boolean = when (item.tipoResposta) {
         TipoResposta.CHECK -> (valor as? Resposta.Marcado)?.sim == true
@@ -160,15 +170,14 @@ object RegrasOs {
         val partes = mutableListOf<String>()
         if (!respondido(item, item.valor)) partes += if (item.tipoResposta == TipoResposta.CHECK) "marcar como feito" else "a resposta"
         val temObs = !item.observacao.isNullOrBlank()
-        val explicavel = item.exigeObservacao == ExigeObservacao.SEM_FOTO
-        val faltam = (fotosExigidas(item) - fotos).coerceAtLeast(0)
-        val semFoto = faltam > 0 && !(explicavel && temObs)
-        if (semFoto) partes += if (faltam == 1) "1 foto" else "$faltam fotos"
+        val faltam = fotosQueFaltam(item, fotos)
+        if (faltam > 0) partes += if (faltam == 1) "1 foto" else "$faltam fotos"
         if (item.exigeObservacao == ExigeObservacao.SEMPRE && !temObs) partes += "a observação"
         if (partes.isEmpty()) return null
         val junto = if (partes.size == 1) partes[0] else partes.dropLast(1).joinToString(", ") + " e " + partes.last()
         // Onde a foto pode ser trocada por uma explicação, o técnico precisa saber.
-        return "Falta $junto" + if (semFoto && explicavel) " (ou a observação do porquê)" else ""
+        val explicavel = item.exigeObservacao == ExigeObservacao.SEM_FOTO
+        return "Falta $junto" + if (faltam > 0 && explicavel) " (ou a observação do porquê)" else ""
     }
 
     /**

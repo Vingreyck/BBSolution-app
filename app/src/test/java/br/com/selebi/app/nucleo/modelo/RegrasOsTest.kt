@@ -92,6 +92,19 @@ class RegrasOsTest {
     }
 
     @Test
+    fun `quantas fotos o item ainda pede`() {
+        assertEquals(1, RegrasOs.fotosQueFaltam(item(TipoResposta.FOTO), 0))
+        assertEquals(1, RegrasOs.fotosQueFaltam(item(TipoResposta.ESCOLHA, fotos = 2), 1))
+        assertEquals(0, RegrasOs.fotosQueFaltam(item(TipoResposta.ESCOLHA, fotos = 2), 3))
+        assertEquals(0, RegrasOs.fotosQueFaltam(item(TipoResposta.SIM_NAO), 0))
+        // A explicação vale no lugar da foto; e o que ficou para a visita de volta não se fotografa agora.
+        val explicado = item(TipoResposta.ESCOLHA, fotos = 2).copy(exigeObservacao = ExigeObservacao.SEM_FOTO, observacao = "Chovia muito")
+        assertEquals(0, RegrasOs.fotosQueFaltam(explicado, 0))
+        assertEquals(2, RegrasOs.fotosQueFaltam(explicado.copy(observacao = " "), 0))
+        assertEquals(0, RegrasOs.fotosQueFaltam(item(TipoResposta.ESCOLHA, fotos = 2).copy(permiteAgendar = true, agendar = true), 0))
+    }
+
+    @Test
     fun `motivo escrito como o site escreve`() {
         assertEquals("Cliente ausente", RegrasOs.motivoCom("Cliente ausente", " "))
         assertEquals("Cliente ausente — ninguém no portão", RegrasOs.motivoCom("Cliente ausente", "ninguém no portão"))

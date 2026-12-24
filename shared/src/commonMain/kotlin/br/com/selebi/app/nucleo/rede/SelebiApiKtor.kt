@@ -24,6 +24,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.content.ByteArrayContent
+import io.ktor.http.content.OutgoingContent
 import io.ktor.http.content.TextContent
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.readUTF8Line
@@ -40,7 +41,7 @@ import kotlinx.serialization.json.Json
  * `NSURLSession` no iPhone.
  *
  * Põe o token em toda requisição e percebe quando a sessão acabou. Só um 401
- * **com token** manda para o login — é a resposta do servidor dizendo "essa
+ * **com o token de agora** manda para o login: é a resposta do servidor dizendo "essa
  * sessão não vale mais" (desativado, senha redefinida, 60 dias sem uso). Falta
  * de sinal, 500, timeout: nada disso desloga ninguém. O SeeNet aprendeu a
  * diferença depois de muito técnico reclamar que "pede login toda hora".
@@ -63,9 +64,11 @@ class SelebiApiKtor(
             portador.token?.let { pedido.headers[HttpHeaders.Authorization] = "Bearer $it" }
         }
         onResponse { resposta ->
-            val comToken = resposta.call.request.headers[HttpHeaders.Authorization] != null
+            // Só vale o "não" para a sessão de agora. Um vídeo que começou a subir com a sessão
+            // antiga recebe o 401 dele minutos depois, e derrubava quem já tinha entrado de novo.
+            val deAgora = portador.token?.let { resposta.call.request.headers[HttpHeaders.Authorization] == "Bearer $it" } == true
             val ehLogin = resposta.call.request.url.encodedPath.endsWith("/sessao")
-            if (resposta.status.value == 401 && comToken && !ehLogin) eventos.avisarExpirou()
+            if (resposta.status.value == 401 && deAgora && !ehLogin) eventos.avisarExpirou()
         }
     }
 
@@ -114,26 +117,33 @@ class SelebiApiKtor(
         latitude: String?,
         longitude: String?,
     ): AnexoResposta {
-        val bytes = SystemFileSystem.source(Path(arquivo.caminho)).buffered().use { it.readByteArray() }
         // Campo nulo não vai no formulário — o servidor entende como ausente.
-        val corpo = montarMultipart(
-            campos = buildList {
-                add("idCliente" to idCliente)
-                add("categoria" to categoria)
-                itemId?.let { add("itemId" to it) }
-                capturadoEm?.let { add("capturadoEm" to it) }
-                latitude?.let { add("latitude" to it) }
-                longitude?.let { add("longitude" to it) }
-            },
-            nomeCampoArquivo = "arquivo",
-            nomeArquivo = arquivo.nome,
-            tipoArquivo = arquivo.tipo,
-            conteudo = bytes,
-        )
-        val resposta = cliente.post(base + "ordens/$id/anexos") {
-            setBody(ByteArrayContent(corpo.bytes, ContentType.parse(corpo.tipo)))
+        val campos = buildList {
+            add("idCliente" to idCliente)
+            add("categoria" to categoria)
+            itemId?.let { add("itemId" to it) }
+            capturadoEm?.let { add("capturadoEm" to it) }
+            latitude?.let { add("latitude" to it) }
+            longitude?.let { add("longitude" to it) }
         }
+        val resposta = cliente.post(base + "ordens/$id/anexos") { setBody(formulario(campos, arquivo)) }
         return ler(resposta)
+    }
+
+    /**
+     * Foto vai inteira da memória. Vídeo, no Android, vai do disco em pedaços. O
+     * iPhone continua com tudo na memória, que lá sobra: o envio em pedaços do
+     * `NSURLSession` nunca foi provado com o nosso servidor.
+     */
+    private fun formulario(campos: List<Pair<String, String>>, arquivo: ArquivoEnvio): OutgoingContent {
+        val caminho = Path(arquivo.caminho)
+        val tamanho = SystemFileSystem.metadataOrNull(caminho)?.size ?: 0L
+        if (tamanho > EM_PEDACOS_ACIMA_DE && nomeDoSistema == "Android") {
+            return FormularioEmPedacos(molduraMultipart(campos, "arquivo", arquivo.nome, arquivo.tipo), caminho, tamanho)
+        }
+        val bytes = SystemFileSystem.source(caminho).buffered().use { it.readByteArray() }
+        val corpo = montarMultipart(campos, "arquivo", arquivo.nome, arquivo.tipo, bytes)
+        return ByteArrayContent(corpo.bytes, ContentType.parse(corpo.tipo))
     }
 
     override suspend fun removerAnexo(id: String, anexoId: String): OrdemTalvezResposta =
@@ -239,6 +249,9 @@ class SelebiApiKtor(
         }
     }
 }
+
+/** Foto fica em uns 350 KB. O que passa disto é vídeo. */
+private const val EM_PEDACOS_ACIMA_DE = 2L * 1024 * 1024
 
 /** O cliente HTTP do sistema: OkHttp no Android, `NSURLSession` no iPhone. */
 internal expect fun clienteHttp(configurar: HttpClientConfig<*>.() -> Unit): HttpClient

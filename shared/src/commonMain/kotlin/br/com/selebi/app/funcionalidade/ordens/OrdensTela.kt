@@ -66,6 +66,7 @@ import androidx.lifecycle.viewModelScope
 import br.com.selebi.app.amostras.Amostras
 import br.com.selebi.app.nucleo.dados.Conectividade
 import br.com.selebi.app.nucleo.dados.EstadoSessao
+import br.com.selebi.app.nucleo.dados.EstoqueRepository
 import br.com.selebi.app.nucleo.dados.ExecucaoRepository
 import br.com.selebi.app.nucleo.dados.OrdensRepository
 import br.com.selebi.app.nucleo.dados.SessaoRepository
@@ -76,9 +77,12 @@ import br.com.selebi.app.nucleo.design.componentes.EstadoVazio
 import br.com.selebi.app.nucleo.design.componentes.FaixaOffline
 import br.com.selebi.app.nucleo.design.componentes.TipoAviso
 import br.com.selebi.app.nucleo.design.tema.SelebiTema
+import br.com.selebi.app.nucleo.modelo.CargaDoDia
 import br.com.selebi.app.nucleo.modelo.Envio
+import br.com.selebi.app.nucleo.modelo.ItemEstoque
 import br.com.selebi.app.nucleo.modelo.Ordem
 import br.com.selebi.app.nucleo.modelo.Permissao
+import br.com.selebi.app.nucleo.modelo.RegrasEstoque
 import br.com.selebi.app.nucleo.modelo.SituacaoEnvio
 import br.com.selebi.app.nucleo.modelo.Usuario
 import br.com.selebi.app.nucleo.rede.ErroApp
@@ -93,6 +97,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -116,6 +121,8 @@ data class OrdensEstado(
     val envios: SituacaoEnvio = SituacaoEnvio(),
     /** A OS do primeiro envio recusado — o toque na faixa leva até ela. */
     val ordemRecusada: String? = null,
+    /** O material para carregar no carro, de hoje ou de amanhã. */
+    val carga: CargaDoDia? = null,
 ) {
     val podeVerTodas: Boolean get() = usuario?.pode(Permissao.VER_TODAS_OS) == true
 }
@@ -127,6 +134,7 @@ private data class Rede(
     val online: Boolean,
     val em: Instant?,
     val envios: List<Envio>,
+    val estoque: List<ItemEstoque> = emptyList(),
 )
 
 class OrdensViewModel(
@@ -135,6 +143,7 @@ class OrdensViewModel(
     private val execucao: ExecucaoRepository,
     private val rastreador: Rastreador,
     conectividade: Conectividade,
+    estoque: EstoqueRepository? = null,
 ) : ViewModel() {
 
     private val filtro = MutableStateFlow(FiltroOrdens.TODAS)
@@ -157,9 +166,12 @@ class OrdensViewModel(
         usuario,
         ordens.observarTodas(),
         combine(filtro, escopo, busca) { f, e, b -> Entradas(f, e, b) },
-        combine(sincronizando, erro, conectividade.online, ordens.sincronizadoEm, execucao.todosEnvios()) { s, e, o, em, envios ->
-            Rede(s, e, o, em, envios)
-        },
+        combine(
+            combine(sincronizando, erro, conectividade.online, ordens.sincronizadoEm, execucao.todosEnvios()) { s, e, o, em, envios ->
+                Rede(s, e, o, em, envios)
+            },
+            estoque?.itens ?: flowOf(emptyList()),
+        ) { rede, itens -> rede.copy(estoque = itens) },
         relogio,
     ) { u, lista, entradas, rede, agora ->
         val veTodas = u?.pode(Permissao.VER_TODAS_OS) == true
@@ -184,6 +196,7 @@ class OrdensViewModel(
             agora = agora,
             envios = SituacaoEnvio.de(rede.envios),
             ordemRecusada = rede.envios.firstOrNull { it.recusado }?.ordemId,
+            carga = RegrasEstoque.oQueLevar(lista, u?.id, agora.date, rede.estoque),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), OrdensEstado())
 
@@ -228,7 +241,7 @@ class OrdensViewModel(
 }
 
 @Composable
-fun OrdensTela(aoAbrir: (String) -> Unit, aoAbrirPerfil: () -> Unit, vm: OrdensViewModel = vmDoNucleo { OrdensViewModel(it.sessao, it.ordens, it.execucao, it.rastreador, it.conectividade) }) {
+fun OrdensTela(aoAbrir: (String) -> Unit, aoAbrirPerfil: () -> Unit, vm: OrdensViewModel = vmDoNucleo { OrdensViewModel(it.sessao, it.ordens, it.execucao, it.rastreador, it.conectividade, it.estoque) }) {
     val estado by vm.estado.collectAsStateWithLifecycle()
     val contexto = rememberAcoesExternas()
     OrdensConteudo(
@@ -305,6 +318,9 @@ fun OrdensConteudo(
                             aoLigar = { aoLigar(destaque.ordem) },
                         )
                     }
+                }
+                if (estado.filtro == FiltroOrdens.TODAS && estado.busca.isBlank()) {
+                    estado.carga?.let { carga -> item(key = "levar") { CartaoOQueLevar(carga, estado.agora.date) } }
                 }
                 estado.painel.secoes.filter { it.ordens.isNotEmpty() }.forEach { secao ->
                     item(key = "secao-${secao.chave}") { CabecalhoSecao(secao) }

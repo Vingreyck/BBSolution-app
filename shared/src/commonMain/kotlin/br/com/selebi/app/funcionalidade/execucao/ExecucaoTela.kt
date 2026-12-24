@@ -57,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,11 +67,14 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import br.com.selebi.app.funcionalidade.ordens.AcoesOs
 import br.com.selebi.app.navegacao.RotaExecucao
 import br.com.selebi.app.nucleo.design.componentes.EstadoVazio
+import br.com.selebi.app.nucleo.design.componentes.avisarAoTocar
 import br.com.selebi.app.nucleo.design.componentes.fecharTecladoAoTocarFora
 import br.com.selebi.app.nucleo.design.componentes.LocalCarregadorMiniatura
 import br.com.selebi.app.nucleo.design.tema.SelebiTema
@@ -101,6 +105,8 @@ import kotlinx.datetime.LocalDateTime
  * de padrão: a captura de tela e o Preview montam a tela sem ViewModel.
  */
 class AcoesExecucao(
+    /** Um toque ou uma letra digitada, em qualquer lugar: para o que a tela ia fazer sozinha. */
+    val aoMexer: () -> Unit = {},
     val aoFechar: () -> Unit = {},
     val aoVoltarParaLista: () -> Unit = {},
     val aoIrPara: (Int) -> Unit = {},
@@ -126,6 +132,7 @@ class AcoesExecucao(
     val aoConcluir: () -> Unit = {},
     val aoAnotar: (String, () -> Unit) -> Unit = { _, _ -> },
     val aoDescartar: (String) -> Unit = {},
+    val aoTentarDeNovo: (List<String>) -> Unit = {},
     val aoEnviarAgora: () -> Unit = {},
     val aoDispensarAviso: (Long) -> Unit = {},
     val aoRota: () -> Unit = {},
@@ -153,7 +160,7 @@ fun ExecucaoTela(
     aoFechar: () -> Unit,
     aoVoltarParaLista: () -> Unit,
     vm: ExecucaoViewModel = vmDoNucleo {
-        ExecucaoViewModel(rota, createSavedStateHandle(), it.ordens, it.execucao, it.arquivos, it.sessao, it.conectividade, it.miniaturas, it.estoque)
+        ExecucaoViewModel(rota, createSavedStateHandle(), it.ordens, it.execucao, it.arquivos, it.sessao, it.conectividade, it.miniaturas, it.estoque, it.escopo)
     },
 ) {
     val estado by vm.estado.collectAsStateWithLifecycle()
@@ -179,6 +186,8 @@ fun ExecucaoTela(
 
     // A marca é o item do checklist ("" = foto avulsa); volta junto com a foto.
     val camera = rememberCamera { marca, foto -> vm.fotoTirada(marca.ifEmpty { null }, foto) }
+    val abrirCamera by rememberUpdatedState(camera)
+    val dono = LocalLifecycleOwner.current
     val video = rememberCameraVideo { marca, gravado -> vm.videoGravado(marca.ifEmpty { null }, gravado) }
     val galeria = rememberGaleria { marca, foto -> if (foto != null) vm.fotoDaGaleria(marca.ifEmpty { null }, foto) }
     val leitor = rememberLeitorCodigo(
@@ -207,11 +216,15 @@ fun ExecucaoTela(
                     if (r == SnackbarResult.ActionPerformed && evento.avisarCliente) avisarACaminho()
                 }
                 EventoExecucao.Fechar -> aoFechar()
+                // Só com a tela à vista: quem trocou de aplicativo não quer a câmera por cima dele.
+                is EventoExecucao.AbrirCamera ->
+                    if (dono.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) abrirCamera(evento.itemId)
             }
         }
     }
 
     val acoes = AcoesExecucao(
+        aoMexer = vm::mexeu,
         aoFechar = aoFechar,
         aoVoltarParaLista = aoVoltarParaLista,
         aoIrPara = vm::irPara,
@@ -241,6 +254,7 @@ fun ExecucaoTela(
         aoConcluir = vm::concluir,
         aoAnotar = vm::anotar,
         aoDescartar = { vm.descartar(it) },
+        aoTentarDeNovo = { vm.tentarDeNovo(it) },
         aoEnviarAgora = vm::enviarAgora,
         aoDispensarAviso = { vm.dispensarAviso(it) },
         aoRota = { estado.ordem?.let { AcoesOs.abrirRota(contexto, it) } },
@@ -303,6 +317,7 @@ fun ExecucaoConteudo(
     VoltarDoSistema(ativo = !concluida && estado.passo > 0) { acoes.aoAnterior() }
 
     Scaffold(
+        modifier = Modifier.avisarAoTocar(acoes.aoMexer),
         topBar = {
             Column {
                 TopAppBar(
@@ -393,7 +408,7 @@ fun ExecucaoConteudo(
     if (ordem != null) {
         when (camada) {
             Camada.INDICE -> FolhaIndice(ordem, estado.passo, { aoMudarCamada(Camada.NADA); acoes.aoIrPara(it) }, { aoMudarCamada(Camada.NADA) })
-            Camada.FILA -> FolhaFila(estado.envios, ordem, estado.online, acoes.aoDescartar, acoes.aoEnviarAgora, { aoMudarCamada(Camada.NADA) }, estado.espera)
+            Camada.FILA -> FolhaFila(estado.envios, ordem, estado.online, acoes.aoDescartar, acoes.aoEnviarAgora, { aoMudarCamada(Camada.NADA) }, estado.espera, acoes.aoTentarDeNovo)
             Camada.NOTA -> FolhaNota(
                 aoSalvar = { texto -> acoes.aoAnotar(texto) { aoMudarCamada(Camada.NADA) } },
                 aoFechar = { aoMudarCamada(Camada.NADA) },

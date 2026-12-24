@@ -1,5 +1,6 @@
 package br.com.selebi.app.nucleo.rastreio
 
+import br.com.selebi.app.nucleo.modelo.Coordenada
 import br.com.selebi.app.nucleo.modelo.ModoRastreio
 import platform.Foundation.NSUserDefaults
 
@@ -16,6 +17,11 @@ class MemoriaRastreioIos : MemoriaRastreio {
             numero = prefs.integerForKey(NUMERO).toInt(),
             cliente = prefs.stringForKey(CLIENTE).orEmpty(),
             modo = ModoRastreio.daApi(prefs.stringForKey(MODO)),
+            destino = if (prefs.objectForKey(LATITUDE) != null && prefs.objectForKey(LONGITUDE) != null) {
+                Coordenada(prefs.doubleForKey(LATITUDE), prefs.doubleForKey(LONGITUDE))
+            } else {
+                null
+            },
         )
     }
 
@@ -25,10 +31,18 @@ class MemoriaRastreioIos : MemoriaRastreio {
         prefs.setInteger(estado.numero.toLong(), NUMERO)
         prefs.setObject(estado.cliente, CLIENTE)
         prefs.setObject(estado.modo.api, MODO)
+        val destino = estado.destino
+        if (destino == null) {
+            prefs.removeObjectForKey(LATITUDE)
+            prefs.removeObjectForKey(LONGITUDE)
+        } else {
+            prefs.setDouble(destino.latitude, LATITUDE)
+            prefs.setDouble(destino.longitude, LONGITUDE)
+        }
     }
 
     override fun apagar() {
-        listOf(USUARIO, ORDEM, NUMERO, CLIENTE, MODO).forEach { prefs.removeObjectForKey(it) }
+        listOf(USUARIO, ORDEM, NUMERO, CLIENTE, MODO, LATITUDE, LONGITUDE).forEach { prefs.removeObjectForKey(it) }
     }
 
     private companion object {
@@ -37,5 +51,7 @@ class MemoriaRastreioIos : MemoriaRastreio {
         const val NUMERO = "rastreio.numero"
         const val CLIENTE = "rastreio.cliente"
         const val MODO = "rastreio.modo"
+        const val LATITUDE = "rastreio.destino.latitude"
+        const val LONGITUDE = "rastreio.destino.longitude"
     }
 }

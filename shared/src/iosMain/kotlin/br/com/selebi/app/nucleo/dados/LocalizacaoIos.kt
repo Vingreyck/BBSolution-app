@@ -68,7 +68,8 @@ internal fun autorizado(situacao: CLAuthorizationStatus): Boolean =
 
 internal fun ponto(local: CLLocation): Ponto {
     val (latitude, longitude) = local.coordinate.useContents { latitude to longitude }
-    return Ponto(latitude, longitude, local.horizontalAccuracy.takeIf { it > 0 })
+    val recente = -local.timestamp.timeIntervalSinceNow() * 1_000 < Ponto.RECENTE_MS
+    return Ponto(latitude, longitude, local.horizontalAccuracy.takeIf { it > 0 }, recente)
 }
 
 private class DelegadoUmaVez(private val aoTerminar: (CLLocation?) -> Unit) : NSObject(), CLLocationManagerDelegateProtocol {

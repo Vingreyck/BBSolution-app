@@ -225,6 +225,8 @@ data class Ordem(
     val materiais: List<MaterialUsado> = emptyList(),
     /** O material previsto (na instalação, o kit do projeto). */
     val previstos: List<MaterialPrevisto> = emptyList(),
+    /** Onde o cliente fica, pela visita anterior. Ver [lugarDoCliente] e [lugarDaRota]. */
+    val visitaAnterior: LugarDaVisita? = null,
 ) {
     val aberta: Boolean get() = !status.encerrada
 

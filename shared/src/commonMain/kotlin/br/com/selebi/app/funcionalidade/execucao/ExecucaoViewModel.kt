@@ -29,7 +29,12 @@ import br.com.selebi.app.nucleo.modelo.Resposta
 import br.com.selebi.app.nucleo.modelo.Usuario
 import br.com.selebi.app.nucleo.plataforma.OrigemFoto
 import br.com.selebi.app.nucleo.rede.AgendamentoPedido
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -76,6 +81,10 @@ data class ExecucaoEstado(
     val tecnicos: List<Pessoa> = emptyList(),
     /** O estoque, para achar o material usado (a última lista que o celular viu). */
     val estoque: List<ItemEstoque> = emptyList(),
+    /** O passo para onde a tela vai sozinha daqui a um instante. Nulo: ela fica onde está. */
+    val avancando: Passo? = null,
+    /** A caminho e já perto: a quantos metros do cliente. */
+    val metrosDoCliente: Int? = null,
 ) {
     val passos: List<Passo> get() = ordem?.let(Roteiro::passos).orEmpty()
     val passoAtual: Passo? get() = passos.getOrNull(passo)
@@ -87,6 +96,9 @@ sealed interface EventoExecucao {
 
     /** A OS saiu das mãos do técnico (não atendida): volta para o detalhe. */
     data object Fechar : EventoExecucao
+
+    /** Ainda falta foto neste item: a câmera abre de novo, sem a pessoa tocar. */
+    data class AbrirCamera(val itemId: String) : EventoExecucao
 }
 
 class ExecucaoViewModel(
@@ -99,6 +111,9 @@ class ExecucaoViewModel(
     conectividade: Conectividade,
     val miniaturas: Miniaturas,
     private val estoqueRepo: EstoqueRepository? = null,
+    /** O escopo do app. Nulo (nos testes): o desta tela. */
+    private val escopoDoApp: CoroutineScope? = null,
+    private val pausaDoAvancoMs: Long = Roteiro.PAUSA_DO_AVANCO_MS.toLong(),
 ) : ViewModel() {
 
     val ordemId: String = rota.id
@@ -117,6 +132,22 @@ class ExecucaoViewModel(
     private val eventos = Channel<EventoExecucao>(Channel.BUFFERED)
     val mensagens: Flow<EventoExecucao> = eventos.receiveAsFlow()
 
+    /** Para onde a tela vai sozinha, e a contagem da pausa. */
+    private val avancando = MutableStateFlow<Passo?>(null)
+    private var pausa: Job? = null
+
+    /**
+     * Quantas vezes a pessoa mexeu na tela. O que o app ia fazer sozinho (passar de
+     * item, reabrir a câmera) guarda este número e desiste se ele mudou no caminho.
+     */
+    private var mexidas = 0
+
+    /** O item que um toque terminou nesta visita ao passo: consertar esse toque também passa sozinho. */
+    private var terminado: String? = null
+
+    /** Para onde a barra dizia que ia quando o último toque a parou. O toque seguinte já esquece. */
+    private var anunciado: Passo? = null
+
     private val usuario = sessao.estado.map { (it as? EstadoSessao.Logado)?.usuario }
 
     private data class Local(
@@ -129,21 +160,25 @@ class ExecucaoViewModel(
 
     val estado: StateFlow<ExecucaoEstado> = combine(
         ordens.observar(ordemId),
-        salvo.getStateFlow(CHAVE_PASSO, -1),
+        salvo.getStateFlow(CHAVE_PASSO, SEM_PASSO),
         combine(execucao.envios(ordemId), execucao.avisos(ordemId), execucao.espera()) { e, a, x -> Triple(e, a, x) },
-        combine(conectividade.online, usuario) { o, u -> o to u },
+        combine(conectividade.online, usuario, execucao.metrosDoCliente(ordemId)) { o, u, m -> Triple(o, u, m) },
         combine(
             combine(ocupado, preparandoFoto, salvo.getStateFlow(CHAVE_CONCLUIDA, false), conclusao, ordens.tecnicos) { o, f, c, form, tec ->
                 Local(o, f, c, form, tec)
             },
             estoqueRepo?.itens ?: flowOf(emptyList()),
-        ) { l, itens -> l to itens },
-    ) { ordem, passo, (envios, avisos, espera), (online, u), (local, itensEstoque) ->
+            avancando,
+        ) { l, itens, destino -> Triple(l, itens, destino) },
+    ) { ordem, passo, (envios, avisos, espera), (online, u, metros), (local, itensEstoque, destino) ->
+        // A OS chega do banco um instante antes de o passo de abertura ser escolhido. Até
+        // lá a tela espera: mostrar a chegada e pular para o item em seguida confunde.
+        val abriu = passo != SEM_PASSO
         val total = ordem?.let { Roteiro.passos(it).size } ?: 1
         ExecucaoEstado(
-            carregado = true,
-            ordem = ordem,
-            passo = if (passo < 0) 0 else passo.coerceAtMost(total - 1),
+            carregado = ordem == null || abriu,
+            ordem = ordem.takeIf { abriu },
+            passo = passo.coerceIn(0, total - 1),
             envios = envios,
             avisos = avisos,
             espera = espera,
@@ -155,14 +190,17 @@ class ExecucaoViewModel(
             conclusao = local.form,
             tecnicos = local.tecnicos,
             estoque = itensEstoque,
+            avancando = destino,
+            metrosDoCliente = metros,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExecucaoEstado())
 
     init {
         viewModelScope.launch {
             // Abre no passo certo na primeira vez; depois de uma rotação ou de o
-            // Android matar o app com a câmera aberta, volta onde estava.
-            if (salvo.get<Int>(CHAVE_PASSO) == null) {
+            // Android matar o app com a câmera aberta, volta onde estava. (Comparar com
+            // nulo não serve: o `getStateFlow` já gravou o valor de partida.)
+            if (salvo.get<Int>(CHAVE_PASSO) == SEM_PASSO) {
                 val ordem = ordens.observar(ordemId).filterNotNull().first()
                 salvo[CHAVE_PASSO] = Roteiro.passoInicial(ordem, rota.itemId)
             }
@@ -176,13 +214,35 @@ class ExecucaoViewModel(
 
     // --- navegação -----------------------------------------------------------
 
+    /** Um toque na tela ou uma letra digitada: a pessoa está no comando, e o app para o que ia fazer sozinho. */
+    fun mexeu() {
+        mexidas++
+        pausa?.cancel()
+        pausa = null
+        anunciado = avancando.value
+        avancando.value = null
+    }
+
     fun irPara(passo: Int) {
+        mexeu()
+        anunciado = null
+        terminado = null
         val total = estado.value.passos.size
         if (total == 0) return
         salvo[CHAVE_PASSO] = passo.coerceIn(0, total - 1)
     }
 
-    fun proximo() = irPara(estado.value.passo + 1)
+    /**
+     * O passo seguinte; com a barra dizendo para onde ia, é para lá. O dedo no botão já
+     * parou a contagem ([mexeu]); o leitor de tela aciona o botão sem encostar, e aí ela
+     * ainda está correndo.
+     */
+    fun proximo() {
+        val s = estado.value
+        val destino = avancando.value ?: anunciado
+        val dito = s.passos.indexOfFirst { it.chave == destino?.chave }
+        irPara(maxOf(dito, s.passo + 1))
+    }
 
     fun anterior() = irPara(estado.value.passo - 1)
 
@@ -195,7 +255,36 @@ class ExecucaoViewModel(
 
     // --- checklist -----------------------------------------------------------
 
-    fun responder(item: ItemChecklist, valor: Resposta?) = executar { execucao.responder(it, item, valor) }
+    /**
+     * Guarda a resposta. Se o toque terminou o item, a tela passa sozinha para o
+     * próximo depois de uma pausa curta, que aparece na barra de baixo.
+     */
+    fun responder(item: ItemChecklist, valor: Resposta?) {
+        val s = estado.value
+        val vez = mexidas
+        val destino = s.ordem
+            ?.let { Roteiro.avancoSozinho(it, s.passo, item, valor, corrigindo = terminado == item.id) }
+            ?.let(s.passos::getOrNull)
+        terminado = item.id.takeIf { destino != null }
+        executar { ordem ->
+            execucao.responder(ordem, item, valor).also { erro ->
+                if (erro == null && destino != null && vez == mexidas) passarSozinho(destino)
+            }
+        }
+    }
+
+    /** Só começa a contar com a resposta já guardada: quem sai antes leva o item sem ela. */
+    private fun passarSozinho(destino: Passo) {
+        pausa?.cancel()
+        avancando.value = destino
+        pausa = viewModelScope.launch {
+            delay(pausaDoAvancoMs)
+            // Pela chave, e não pelo número: o checklist pode ter mudado numa sincronização.
+            val para = estado.value.passos.indexOfFirst { it.chave == destino.chave }
+            pausa = null
+            if (para >= 0) irPara(para) else avancando.value = null
+        }
+    }
 
     /** Observação do item; vazia apaga. */
     fun observar(item: ItemChecklist, texto: String) = executar {
@@ -215,11 +304,24 @@ class ExecucaoViewModel(
 
     // --- fotos ---------------------------------------------------------------
 
-    /** A foto que a câmera devolveu (nula: a pessoa desistiu). A crua sai depois de preparada. */
+    /**
+     * A foto que a câmera devolveu (nula: a pessoa desistiu). A crua sai depois de
+     * preparada. Faltando mais, a câmera abre de novo — e só com esta já guardada:
+     * o Android pode fechar o app enquanto a câmera está na frente.
+     */
     fun fotoTirada(itemId: String?, foto: OrigemFoto?) {
         if (foto == null) return
-        prepararFoto(itemId) { ordem ->
+        val vez = mexidas
+        prepararFoto(itemId, depois = { if (itemId != null) pedirOutraFoto(itemId, vez) }) { ordem ->
             execucao.anexarFoto(ordem, itemId, foto, daCamera = true).also { arquivos.descartarOrigem(foto) }
+        }
+    }
+
+    private suspend fun pedirOutraFoto(itemId: String, vez: Int) {
+        val ordem = ordens.observar(ordemId).first() ?: return
+        val naTela = Roteiro.passos(ordem).getOrNull(salvo[CHAVE_PASSO] ?: 0) as? Passo.Item
+        if (vez == mexidas && naTela?.itemId == itemId && Roteiro.fotosQueFaltam(ordem, itemId) > 0) {
+            eventos.send(EventoExecucao.AbrirCamera(itemId))
         }
     }
 
@@ -237,16 +339,19 @@ class ExecucaoViewModel(
 
     fun removerFoto(anexo: AnexoOs) = executar { execucao.removerFoto(it, anexo) }
 
-    private fun prepararFoto(itemId: String?, bloco: suspend (Ordem) -> String?) {
-        val ordem = estado.value.ordem ?: return
-        viewModelScope.launch {
+    /** `depois` só roda se a foto ficou guardada. */
+    private fun prepararFoto(itemId: String?, depois: suspend () -> Unit = {}, bloco: suspend (Ordem) -> String?) {
+        guardar {
             preparandoFoto.value = itemId.orEmpty()
             val erro = try {
-                bloco(ordem)
+                // O Android pode fechar o app com a câmera aberta. Ele volta do zero, e a foto chega
+                // antes de a OS ser lida do banco: espera por ela, em vez de perder a foto calado.
+                val ordem = withTimeoutOrNull(10_000) { ordens.observar(ordemId).filterNotNull().first() }
+                if (ordem == null) "Não deu para guardar: esta OS não está mais neste celular." else bloco(ordem)
             } finally {
                 preparandoFoto.value = null
             }
-            erro?.let { eventos.send(EventoExecucao.Mensagem(it)) }
+            if (erro == null) depois() else eventos.send(EventoExecucao.Mensagem(erro))
         }
     }
 
@@ -339,17 +444,27 @@ class ExecucaoViewModel(
 
     fun descartar(envioId: String) = viewModelScope.launch { execucao.descartar(envioId) }
 
+    fun tentarDeNovo(envioIds: List<String>) = viewModelScope.launch { execucao.tentarDeNovo(envioIds) }
+
     fun enviarAgora() = execucao.enviarAgora()
 
     fun dispensarAviso(id: Long) = viewModelScope.launch { execucao.dispensarAviso(id) }
 
     // -------------------------------------------------------------------------
 
+    /**
+     * Termina mesmo que a pessoa feche a tela no meio: ler o GPS leva até 5 s, e a
+     * conclusão ou a foto não podem se perder nesse intervalo.
+     */
+    private fun guardar(bloco: suspend CoroutineScope.() -> Unit) {
+        (escopoDoApp ?: viewModelScope).launch(Dispatchers.Main.immediate, block = bloco)
+    }
+
     /** Roda contra a OS de agora; a frase de erro, se houver, vira mensagem no rodapé. */
     private fun executar(ocupando: Boolean = false, bloco: suspend (Ordem) -> String?) {
         val ordem = estado.value.ordem ?: return
         if (ocupando && ocupado.value) return
-        viewModelScope.launch {
+        guardar {
             if (ocupando) ocupado.value = true
             val erro = try {
                 bloco(ordem)
@@ -362,6 +477,9 @@ class ExecucaoViewModel(
 
     private companion object {
         const val CHAVE_PASSO = "passo"
+
+        /** A tela ainda não escolheu em que passo abrir. */
+        const val SEM_PASSO = -1
         const val CHAVE_CONCLUIDA = "concluida"
         const val CHAVE_RESOLVIDO = "resolvido"
         const val CHAVE_LAUDO = "laudo"

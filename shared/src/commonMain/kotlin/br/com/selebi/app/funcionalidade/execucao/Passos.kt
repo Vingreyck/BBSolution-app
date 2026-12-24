@@ -87,6 +87,8 @@ import br.com.selebi.app.nucleo.modelo.Pessoa
 import br.com.selebi.app.nucleo.modelo.RegrasOs
 import br.com.selebi.app.nucleo.modelo.StatusOs
 import br.com.selebi.app.nucleo.modelo.TipoResposta
+import br.com.selebi.app.nucleo.modelo.rotaPelaVisita
+import br.com.selebi.app.nucleo.plataforma.enviaComOAppFechado
 import br.com.selebi.app.nucleo.util.Datas
 import br.com.selebi.app.nucleo.util.plusDays
 import kotlinx.datetime.LocalDateTime
@@ -117,6 +119,7 @@ fun ConteudoChegada(estado: ExecucaoEstado, acoes: AcoesExecucao, localizacaoLib
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { PilulaSituacao(ordem, agora) }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             ordem.enderecoCompleto?.let { LinhaInfo(Icons.Outlined.Place, it, linhas = 3) }
+            if (ordem.rotaPelaVisita) LinhaInfo(Icons.Outlined.Directions, "A Rota leva ao local da última visita", linhas = 2)
             textoQuando(ordem, agora)?.let { LinhaInfo(Icons.Outlined.Schedule, it) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -125,6 +128,7 @@ fun ConteudoChegada(estado: ExecucaoEstado, acoes: AcoesExecucao, localizacaoLib
             AcaoRapida(Icons.AutoMirrored.Outlined.Chat, "Avisar", acoes.aoAvisarACaminho, Modifier.weight(1f), habilitada = telefone != null)
         }
 
+        AvisoPerto(ordem, estado.metrosDoCliente)
         when (ordem.status) {
             StatusOs.AGUARDANDO_PECA -> {
                 val pausa = ordem.historico.firstOrNull { it.tipo == "pausada" }?.detalhe
@@ -325,11 +329,12 @@ fun ConteudoItem(estado: ExecucaoEstado, item: ItemChecklist, acoes: AcoesExecuc
                 aoAbrir = aoAbrirFoto,
                 aceitaVideo = item.aceitaVideo,
                 aoVideo = { acoes.aoVideo(item.id) },
+                cameraReabre = Roteiro.faltaFotoDepoisDesta(ordem, item.id),
             )
         } else {
             FotoOpcional(habilitado && estado.preparandoFoto == null, item.apenasCamera, { acoes.aoCamera(item.id) }, { acoes.aoGaleria(item.id) })
         }
-        CampoObservacao(item, habilitado, obsObrigatoria) { acoes.aoObservar(item, it) }
+        CampoObservacao(item, habilitado, obsObrigatoria, acoes.aoMexer) { acoes.aoObservar(item, it) }
         if (item.permiteAgendar && !item.agendar) {
             PodeFicarParaDepois(habilitado) { acoes.aoDeixarParaDepois(item, true) }
         }
@@ -365,7 +370,13 @@ private fun BloqueioDoChecklist(ordem: Ordem, acoes: AcoesExecucao) {
  *    no lugar da foto.
  */
 @Composable
-private fun CampoObservacao(item: ItemChecklist, habilitado: Boolean, obrigatoria: Boolean, aoSalvar: (String) -> Unit) {
+private fun CampoObservacao(
+    item: ItemChecklist,
+    habilitado: Boolean,
+    obrigatoria: Boolean,
+    aoDigitar: () -> Unit,
+    aoSalvar: (String) -> Unit,
+) {
     var aberta by rememberSaveable(item.id) { mutableStateOf(obrigatoria || !item.observacao.isNullOrBlank()) }
     if (obrigatoria && !aberta) aberta = true
     if (!aberta) {
@@ -381,7 +392,11 @@ private fun CampoObservacao(item: ItemChecklist, habilitado: Boolean, obrigatori
     val porQueSemFoto = item.exigeObservacao == ExigeObservacao.SEM_FOTO && obrigatoria
     OutlinedTextField(
         value = rascunho,
-        onValueChange = { rascunho = it.take(RegrasOs.TEXTO_MAXIMO) },
+        onValueChange = {
+            rascunho = it.take(RegrasOs.TEXTO_MAXIMO)
+            // O teclado é outra janela: o toque nele não chega à tela, e ela sairia no meio da frase.
+            aoDigitar()
+        },
         label = {
             Text(
                 when {
@@ -455,15 +470,18 @@ fun BarraItem(estado: ExecucaoEstado, item: ItemChecklist, acoes: AcoesExecucao)
     val ordem = estado.ordem ?: return
     val falta = RegrasOs.faltaNoItem(item, ordem.fotosDo(item.id).size)
     val ultimo = estado.passo == estado.passos.lastIndex - 1
+    val destino = estado.avancando
     BarraDoPasso(
         aviso = when {
+            destino != null -> "✓ Item cumprido · ${Roteiro.recadoDoAvanco(destino)}"
             item.agendar -> "↪ Fica para a visita de volta"
             item.concluido -> "✓ Item cumprido"
             falta != null && item.obrigatorio -> falta
             falta != null -> "$falta (opcional)"
             else -> null
         },
-        avisoPositivo = item.concluido,
+        avisoPositivo = item.concluido || destino != null,
+        passandoSozinho = destino != null,
     ) {
         OutlinedIconButton(onClick = acoes.aoAnterior, modifier = Modifier.size(56.dp), shape = MaterialTheme.shapes.medium) {
             Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Voltar")
@@ -756,11 +774,12 @@ fun ConteudoConcluida(estado: ExecucaoEstado, acoes: AcoesExecucao) {
         )
         when {
             recusados > 0 -> Aviso(
-                "O servidor recusou $recusados envio(s). Toque na nuvem lá em cima para ver o motivo.",
+                "O servidor recusou " + (if (recusados == 1) "1 envio" else "$recusados envios") +
+                    ". Toque na nuvem lá em cima para ver o motivo e tentar de novo.",
                 TipoAviso.ERRO,
             )
             esperando > 0 -> Aviso(
-                if (estado.online) "Subindo para o BB-Selebi — pode guardar o celular." else "Está tudo guardado no celular e sobe sozinho quando o sinal voltar, mesmo com o app fechado.",
+                Roteiro.recadoDoFim(estado.online, enviaComOAppFechado),
                 TipoAviso.INFO,
                 titulo = if (estado.online) "Enviando" else "Sem sinal",
             )

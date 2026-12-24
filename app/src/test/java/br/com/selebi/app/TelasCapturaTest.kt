@@ -57,9 +57,14 @@ import br.com.selebi.app.nucleo.modelo.AvisoOs
 import br.com.selebi.app.nucleo.modelo.Envio
 import br.com.selebi.app.nucleo.modelo.EsperaEnvio
 import br.com.selebi.app.nucleo.modelo.MotivoEspera
+import br.com.selebi.app.nucleo.modelo.CargaDoDia
+import br.com.selebi.app.nucleo.modelo.Coordenada
+import br.com.selebi.app.nucleo.modelo.LugarDaVisita
 import br.com.selebi.app.nucleo.modelo.Ordem
+import br.com.selebi.app.nucleo.modelo.ParaLevar
 import br.com.selebi.app.nucleo.modelo.Pessoa
 import br.com.selebi.app.nucleo.modelo.Resposta
+import br.com.selebi.app.nucleo.modelo.StatusOs
 import br.com.selebi.app.nucleo.modelo.TrilhaCampo
 import br.com.selebi.app.nucleo.modelo.Usuario
 import br.com.selebi.app.navegacao.BarraDeBaixo
@@ -515,6 +520,86 @@ open class TelasCapturaTest {
     fun execucaoConclusaoComMateriais() = capturar("83-execucao-conclusao-materiais") {
         val ordem = AmostrasExecucao.instalacaoComMateriais()
         Wizard(execucao(ordem, Roteiro.passos(ordem).lastIndex))
+    }
+
+    /** A tela inicial de quem tem instalação hoje: o material somado para carregar o carro. */
+    @Test
+    @Config(qualifiers = "w411dp-h1400dp-xhdpi")
+    fun ordensComOQueLevar() = capturar("85-o-que-levar") {
+        NaCasca(Destino.ORDENS) { OrdensConteudo(estadoOrdens().copy(carga = cargaDeExemplo()), {}, {}, {}, {}, {}, {}, {}, {}) }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h1400dp-xhdpi")
+    fun ordensComOQueLevarEscuro() = capturar("86-o-que-levar-escuro", escuro = true) {
+        NaCasca(Destino.ORDENS) { OrdensConteudo(estadoOrdens().copy(carga = cargaDeExemplo()), {}, {}, {}, {}, {}, {}, {}, {}) }
+    }
+
+    private fun cargaDeExemplo() = CargaDoDia(
+        Amostras.agora.date,
+        ordens = 2,
+        itens = listOf(
+            ParaLevar("e1", "Microinversor Hoymiles HMS-2000-4T", "un", 4.0, saldo = 3.0),
+            ParaLevar("e2", "Módulo Trina Vertex N 710 W", "un", 16.0, saldo = 24.0),
+            ParaLevar("e3", "Conector MC4 (par)", "par", 8.0, saldo = 54.0),
+            ParaLevar("e4", "Cabo solar 6 mm preto", "m", 70.0, saldo = 165.0),
+            ParaLevar("e6", "Disjuntor bipolar 40 A", "un", 2.0, saldo = 0.0),
+            ParaLevar("estrutura|cj", "Estrutura para telhado fibrocimento", "cj", 4.0),
+            ParaLevar("e5", "Cabo solar 6 mm vermelho", "m", 70.0, saldo = 200.0),
+        ),
+    )
+
+    // --- o que a tela faz sozinha ------------------------------------------------------
+
+    /** A placa respondida: a barra diz para onde a tela vai, e o fio enche enquanto ela espera. */
+    private fun respondidaEPassando(): ExecucaoEstado {
+        val base = AmostrasExecucao.instalacaoParaConcluir()
+        val ordem = base.copy(
+            checklist = base.checklist.map { if (it.id == "i5") it.copy(valor = Resposta.Marcado(true), concluido = true) else it },
+        )
+        return execucao(ordem, 5).copy(avancando = Passo.Conclusao)
+    }
+
+    @Test
+    fun execucaoPassandoSozinha() = capturar("87-execucao-passando-sozinha") { Wizard(respondidaEPassando()) }
+
+    @Test
+    fun execucaoPassandoSozinhaEscuro() = capturar("88-execucao-passando-sozinha-escuro", escuro = true) {
+        Wizard(respondidaEPassando())
+    }
+
+    /** O telhado pede duas fotos: a câmera abre de novo depois da primeira, e a tela conta isso antes. */
+    @Test
+    @Config(qualifiers = "w411dp-h1100dp-xhdpi")
+    fun execucaoCameraReabre() = capturar("89-execucao-camera-reabre") {
+        Wizard(execucao(AmostrasExecucao.vistoriaEmCampo(), 12))
+    }
+
+    private fun chegando() = AmostrasExecucao.vistoriaAgendada().copy(
+        status = StatusOs.EM_DESLOCAMENTO,
+        visitaAnterior = LugarDaVisita(Coordenada(-10.9163, -37.6512), valeParaRota = true),
+    )
+
+    /** A caminho e perto: o lembrete do "Cheguei" e a rota pela visita anterior, na execução e no detalhe. */
+    @Test
+    @Config(qualifiers = "w411dp-h1400dp-xhdpi")
+    fun execucaoPertoDoCliente() = capturar("90-execucao-perto-do-cliente") {
+        Wizard(execucao(chegando(), 0).copy(metrosDoCliente = 120))
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h1400dp-xhdpi")
+    fun detalhePertoDoCliente() = capturar("91-detalhe-perto-do-cliente", escuro = true) {
+        OrdemDetalheConteudo(
+            OrdemDetalheEstado(
+                ordem = chegando(),
+                atualizando = false,
+                agora = Amostras.agora,
+                usuario = Amostras.tecnico,
+                metrosDoCliente = 20,
+            ),
+            AcoesDetalhe(),
+        )
     }
 
     @Test

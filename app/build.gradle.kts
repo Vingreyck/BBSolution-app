@@ -38,8 +38,8 @@ android {
         // Android 8.0+. Abaixo disso sobra menos de 1% dos celulares em uso no Brasil.
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.0.2"
+        versionCode = 13
+        versionName = "1.0.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

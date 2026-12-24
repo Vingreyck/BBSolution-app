@@ -19,6 +19,7 @@ import androidx.room.RoomDatabaseConstructor
  *
  * Versão 3: observação obrigatória, vídeo e "agendar" nos itens do checklist.
  * Versão 4: o material usado e o previsto da OS (estoque).
+ * Versão 5: onde o cliente fica, pela visita anterior.
  */
 @Database(
     entities = [
@@ -30,7 +31,7 @@ import androidx.room.RoomDatabaseConstructor
         AvisoEntidade::class,
         PosicaoEntidade::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @ConstructedBy(SelebiBancoConstrutor::class)

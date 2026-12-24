@@ -105,6 +105,7 @@ class FilaEnvioTest {
     // --- montagem ---------------------------------------------------------------
 
     private fun dto(
+        id: String = "os1",
         versao: String = "2026-09-25T12:00:00.000Z",
         status: String = "em_andamento",
         disjuntor: JsonElement? = null,
@@ -114,7 +115,7 @@ class FilaEnvioTest {
         notas: List<NotaDto> = emptyList(),
         itens: List<ItemChecklistDto>? = null,
     ) = OrdemDto(
-        id = "os1",
+        id = id,
         numero = 1,
         tipo = "vistoria",
         status = status,
@@ -136,9 +137,10 @@ class FilaEnvioTest {
         usuario: String = "u1",
         observacao: String? = null,
         agendar: Boolean? = null,
+        os: String = "os1",
     ) = PendenteEntidade(
         idCliente = UUID.randomUUID().toString(),
-        ordemId = "os1",
+        ordemId = os,
         usuarioId = usuario,
         tipo = TipoPendente.RESPOSTA,
         corpoJson = json.encodeToString(
@@ -504,6 +506,299 @@ class FilaEnvioTest {
         assertTrue(banco.pendentes().todos().isEmpty())
     }
 
+    // --- o que não pode se perder (23/12/2026) --------------------------------------
+
+    @Test
+    fun `senha provisoria por trocar segura a fila sem recusar nada`() = runBlocking {
+        copia.gravarTodas(listOf(dto()))
+        fila.enfileirar(acao("pausar"))
+        fila.enfileirar(resposta("i2", Resposta.Marcado(true)))
+        api.aoAgir = { _, _ -> throw recusa(403, "trocar_senha", "Troque a senha provisória para continuar.") }
+
+        assertEquals(ResultadoEnvio.SEM_SESSAO, fila.enviar("u1"))
+        assertEquals("para no primeiro: tudo daria o mesmo erro", 1, api.chamadas.size)
+        assertTrue(banco.pendentes().todos().all { it.erro == null })
+        assertEquals(2, banco.pendentes().todos().size)
+
+        // Trocada a senha, sobe tudo, na ordem.
+        api.aoAgir = { _, _ -> AcaoResposta(dto(versao = "2026-09-25T12:01:00.000Z", status = "aguardando_peca")) }
+        api.aoResponder = { _, _ -> RespostaItemResposta(dto(versao = "2026-09-25T12:02:00.000Z", parede = JsonPrimitive(true))) }
+        assertEquals(ResultadoEnvio.TUDO_ENVIADO, fila.enviar("u1"))
+        assertTrue(banco.pendentes().todos().isEmpty())
+    }
+
+    @Test
+    fun `resposta que o app nao entende espera, por mais que se repita`() = runBlocking {
+        copia.gravarTodas(listOf(dto()))
+        fila.enfileirar(resposta("i2", Resposta.Marcado(true)))
+        api.aoResponder = { _, _ -> error("corpo que não é o nosso") }
+        repeat(8) { assertEquals(ResultadoEnvio.TENTAR_DE_NOVO, fila.enviar("u1")) }
+        val p = banco.pendentes().todos().single()
+        assertNull("antes, na quinta vez virava recusa", p.erro)
+        assertEquals(8, p.tentativas)
+        assertTrue(ordem().checklist.first { it.id == "i2" }.concluido)
+    }
+
+    @Test
+    fun `so e recusa o que o BB-Selebi respondeu`() = runBlocking {
+        copia.gravarTodas(listOf(dto()))
+        fila.enfileirar(resposta("i2", Resposta.Marcado(true)))
+        for (status in listOf(302, 403, 404)) {
+            api.aoResponder = { _, _ -> throw ErroHttp(status, "<html>quem respondeu foi outro</html>") }
+            assertEquals(ResultadoEnvio.TENTAR_DE_NOVO, fila.enviar("u1"))
+            assertNull("HTTP $status sem o nosso código não é recusa", banco.pendentes().todos().single().erro)
+        }
+        api.aoBuscar = { OrdemResposta(dto(versao = "2026-09-25T12:02:00.000Z")) }
+        api.aoResponder = { _, _ -> throw ErroHttp(413, "<html>413</html>") }
+        assertEquals(ResultadoEnvio.TUDO_ENVIADO, fila.enviar("u1"))
+        assertTrue(banco.pendentes().todos().single().erro!!.contains("grande demais"))
+    }
+
+    @Test
+    fun `item que insiste em falhar segura so a OS dele`() = runBlocking {
+        copia.gravarTodas(listOf(dto(), dto(id = "os2", itens = listOf(ItemChecklistDto("j1", 1, "Quadro", tipoResposta = "sim_nao")))))
+        fila.enfileirar(resposta("i2", Resposta.Marcado(true)))
+        fila.enfileirar(resposta("i1", Resposta.Numero(40.0)))
+        fila.enfileirar(resposta("j1", Resposta.Marcado(true), os = "os2"))
+        api.aoResponder = { item, _ ->
+            if (item == "j1") RespostaItemResposta(dto(id = "os2", versao = "2026-09-25T12:01:00.000Z")) else throw recusa(500, "interno", "Erro interno.")
+        }
+
+        repeat(2) { assertEquals(ResultadoEnvio.TENTAR_DE_NOVO, fila.enviar("u1")) }
+        assertEquals("nas primeiras vezes pode ser o servidor inteiro fora: para ali", listOf("resposta:i2", "resposta:i2"), api.chamadas)
+
+        assertEquals(ResultadoEnvio.TENTAR_DE_NOVO, fila.enviar("u1"))
+        assertEquals("a outra OS sobe", "resposta:j1", api.chamadas.last())
+        assertFalse("o resto da OS presa espera: a ordem dela importa", api.chamadas.contains("resposta:i1"))
+        assertEquals(listOf("os1", "os1"), banco.pendentes().todos().map { it.ordemId })
+        assertEquals("a tela continua dizendo por que falta subir", EsperaEnvio(MotivoEspera.SERVIDOR, 500), fila.espera.value)
+    }
+
+    @Test
+    fun `a OS que ja insistiu em falhar vai por ultimo na rodada seguinte`() = runBlocking {
+        copia.gravarTodas(listOf(dto(), dto(id = "os2", itens = listOf(ItemChecklistDto("j1", 1, "Quadro", tipoResposta = "sim_nao")))))
+        // O vídeo cortado aos 10 minutos: saiu três vezes e não teve resposta nenhuma.
+        banco.pendentes().inserir(resposta("i2", Resposta.Marcado(true)).copy(tentativas = FilaEnvio.INSISTENCIA))
+        fila.enfileirar(resposta("i1", Resposta.Numero(40.0)))
+        fila.enfileirar(resposta("j1", Resposta.Marcado(true), os = "os2"))
+        api.aoResponder = { item, _ ->
+            RespostaItemResposta(dto(id = if (item == "j1") "os2" else "os1", versao = "2026-09-25T12:01:00.000Z"))
+        }
+        assertEquals(ResultadoEnvio.TUDO_ENVIADO, fila.enviar("u1"))
+        assertEquals("a outra OS primeiro, e a presa na ordem dela", listOf("resposta:j1", "resposta:i2", "resposta:i1"), api.chamadas)
+    }
+
+    @Test
+    fun `pedido ilegivel vira recusa em vez de travar a fila`() = runBlocking {
+        copia.gravarTodas(listOf(dto()))
+        banco.pendentes().inserir(resposta("i1", Resposta.Numero(40.0)).copy(corpoJson = "{quebrado"))
+        fila.enfileirar(resposta("i2", Resposta.Marcado(true)))
+        api.aoBuscar = { OrdemResposta(dto()) }
+        api.aoResponder = { _, _ -> RespostaItemResposta(dto(versao = "2026-09-25T12:01:00.000Z", parede = JsonPrimitive(true))) }
+        assertEquals(ResultadoEnvio.TUDO_ENVIADO, fila.enviar("u1"))
+        assertTrue(banco.pendentes().todos().single().erro!!.contains("ilegível"))
+    }
+
+    // --- tentar de novo ---------------------------------------------------------------
+
+    @Test
+    fun `o recusado tentado de novo volta a valer na tela e sobe`() = runBlocking {
+        copia.gravarTodas(listOf(dto()))
+        fila.enfileirar(resposta("i2", Resposta.Marcado(true)))
+        api.aoBuscar = { OrdemResposta(dto(versao = "2026-09-25T12:02:00.000Z")) }
+        api.aoResponder = { _, _ -> throw recusa(409, "validacao", "Ainda não.") }
+        fila.enviar("u1")
+        val recusado = banco.pendentes().todos().single()
+        assertNotNull(recusado.erro)
+        assertNull(ordem().checklist.first { it.id == "i2" }.valor)
+
+        val antes = agendamentos
+        fila.tentarDeNovo(listOf(recusado.idCliente))
+        assertEquals("a fila anda na hora", antes + 1, agendamentos)
+        assertEquals(Resposta.Marcado(true), ordem().checklist.first { it.id == "i2" }.valor)
+
+        api.aoResponder = { _, _ -> RespostaItemResposta(dto(versao = "2026-09-25T12:03:00.000Z", parede = JsonPrimitive(true))) }
+        assertEquals(ResultadoEnvio.TUDO_ENVIADO, fila.enviar("u1"))
+        assertTrue(banco.pendentes().todos().isEmpty())
+    }
+
+    @Test
+    fun `a conclusao tentada de novo vai depois da foto que faltava`() = runBlocking {
+        copia.gravarTodas(listOf(dto()))
+        fila.enfileirar(acao("concluir"))
+        api.aoBuscar = { OrdemResposta(dto(versao = "2026-09-25T12:02:00.000Z")) }
+        api.aoAgir = { _, _ -> throw recusa(409, "falta_foto", "Falta a foto do disjuntor.") }
+        fila.enviar("u1")
+        val conclusao = banco.pendentes().todos().single()
+
+        fila.enfileirar(foto("i1"))
+        fila.tentarDeNovo(listOf(conclusao.idCliente))
+        assertEquals(listOf(TipoPendente.ANEXO, TipoPendente.ACAO), banco.pendentes().todos().map { it.tipo })
+        assertEquals(StatusOs.CONCLUIDA, ordem().status)
+
+        // As outras voltam ao lugar de origem: o "iniciar" precisa ir antes das fotos.
+        val iniciar = acao("iniciar").copy(criadoEm = 1, erro = "Recusado antes.")
+        banco.pendentes().inserir(iniciar)
+        fila.tentarDeNovo(listOf(iniciar.idCliente))
+        assertEquals(iniciar.idCliente, banco.pendentes().todos().first().idCliente)
+    }
+
+    @Test
+    fun `fazer de novo tira da fila a recusa antiga`() = runBlocking {
+        copia.gravarTodas(listOf(dto()))
+        banco.pendentes().inserir(acao("concluir").copy(erro = "Falta a foto."))
+        banco.pendentes().inserir(acao("pausar").copy(erro = "Outra coisa."))
+        banco.pendentes().inserir(resposta("i1", Resposta.Numero(40.0)).copy(erro = "Não serviu."))
+
+        fila.enfileirar(resposta("i1", Resposta.Numero(50.0)))
+        fila.enfileirar(acao("concluir"))
+        val restou = banco.pendentes().todos()
+        assertEquals("só a pausa, que ninguém refez, continua recusada", 1, restou.count { it.erro != null })
+        assertEquals(3, restou.size)
+    }
+
+    // --- a foto e o endereço dela -------------------------------------------------------
+
+    private val enderecoAntigo = "/var/mobile/Containers/Data/Application/ANTIGO/Library/Application Support/selebi/os/os1/"
+
+    private fun aceitarFotos() {
+        api.aoAnexar = { _, _ ->
+            AnexoResposta(
+                AnexoCriadoDto("srv-1"),
+                dto(versao = "2026-09-25T12:03:00.000Z", anexos = listOf(AnexoDto("srv-1", "i1", "foto", "2026-09-25T12:03:00.000Z", "u1"))),
+            )
+        }
+    }
+
+    @Test
+    fun `iPhone atualizou o app - a foto sobe mesmo com a pasta em outro endereco`() = runBlocking {
+        copia.gravarTodas(listOf(dto()))
+        val p = foto("i1")
+        val nome = File(p.arquivo!!).name
+        fila.enfileirar(p.copy(arquivo = enderecoAntigo + nome))
+        assertTrue("a miniatura acha a foto", File(ordem().fotosDo("i1").single().arquivoLocal!!).exists())
+
+        // A faxina compara pelo nome: a foto que espera sinal não é apagada.
+        arquivos.faxina(ordensVivas = emptySet(), emUso = setOf(enderecoAntigo + nome))
+        assertTrue(File(p.arquivo!!).exists())
+
+        aceitarFotos()
+        assertEquals(ResultadoEnvio.TUDO_ENVIADO, fila.enviar("u1"))
+        assertTrue(banco.pendentes().todos().isEmpty())
+        assertTrue(File(ordem().anexos.single().arquivoLocal!!).exists())
+    }
+
+    @Test
+    fun `foto dada por sumida volta a subir sozinha quando e achada`() = runBlocking {
+        copia.gravarTodas(listOf(dto()))
+        val achada = foto("i1")
+        banco.pendentes().inserir(achada.copy(arquivo = enderecoAntigo + File(achada.arquivo!!).name, erro = FilaEnvio.FOTO_SUMIU))
+        val sumida = foto("i1").also { File(it.arquivo!!).delete() }
+        banco.pendentes().inserir(sumida.copy(erro = FilaEnvio.FOTO_SUMIU))
+
+        aceitarFotos()
+        assertEquals(ResultadoEnvio.TUDO_ENVIADO, fila.enviar("u1"))
+        assertEquals(1, api.chamadas.count { it == "anexo" })
+        assertEquals("a que não existe mesmo continua avisando", sumida.idCliente, banco.pendentes().todos().single().idCliente)
+    }
+
+    @Test
+    fun `o que a versao antiga recusou por causa da senha provisoria volta a subir`() = runBlocking {
+        copia.gravarTodas(listOf(dto()))
+        banco.pendentes().inserir(resposta("i2", Resposta.Marcado(true)).copy(erro = FilaEnvio.SENHA_PROVISORIA, tentativas = 1))
+        api.aoResponder = { _, _ -> throw recusa(403, "trocar_senha", FilaEnvio.SENHA_PROVISORIA) }
+        assertEquals("ainda não trocou: espera, sem virar recusa de novo", ResultadoEnvio.SEM_SESSAO, fila.enviar("u1"))
+        assertNull(banco.pendentes().todos().single().erro)
+
+        api.aoResponder = { _, _ -> RespostaItemResposta(dto(versao = "2026-09-25T12:03:00.000Z", parede = JsonPrimitive(true))) }
+        assertEquals(ResultadoEnvio.TUDO_ENVIADO, fila.enviar("u1"))
+        assertTrue(banco.pendentes().todos().isEmpty())
+    }
+
+    // --- o material que já saiu -----------------------------------------------------------
+
+    private fun comMateriais(vararg m: br.com.selebi.app.nucleo.rede.MaterialDto, versao: String = "2026-09-25T13:00:00.000Z") =
+        dto(versao = versao).copy(materiais = m.toList())
+
+    private fun doServidor(id: String, quantidade: Double) = br.com.selebi.app.nucleo.rede.MaterialDto(id, "e1", "Microinversor", "un", quantidade)
+
+    @Test
+    fun `corrigir material que nunca saiu muda o proprio registro`() = runBlocking {
+        copia.gravarTodas(listOf(dto()))
+        val m = material("registrar")
+        fila.enfileirar(m)
+        assertTrue(fila.corrigirSeNaoSaiu(m.idCliente, 5.0))
+        assertEquals(5.0, ordem().materiais.single().quantidade, 0.0)
+        api.aoRegistrarMaterial = { _, p -> br.com.selebi.app.nucleo.rede.MaterialResposta(comMateriais(doServidor("srv1", p.quantidade)), "srv1") }
+        assertEquals(ResultadoEnvio.TUDO_ENVIADO, fila.enviar("u1"))
+        assertEquals("um registro só, já com a quantidade certa", listOf(5.0), api.materiaisRecebidos.map { it.quantidade })
+    }
+
+    @Test
+    fun `material que pode ter chegado recebe a correcao pelo mesmo id, e nao um registro novo`() = runBlocking {
+        copia.gravarTodas(listOf(dto()))
+        val m = material("registrar")
+        fila.enfileirar(m)
+        api.aoRegistrarMaterial = { _, _ -> throw IOException("o servidor gravou, a resposta se perdeu") }
+        assertEquals(ResultadoEnvio.TENTAR_DE_NOVO, fila.enviar("u1"))
+
+        assertFalse(fila.corrigirSeNaoSaiu(m.idCliente, 5.0))
+        fila.enfileirar(material("corrigir", quantidade = 5.0, materialId = m.idCliente))
+        assertEquals(5.0, ordem().materiais.single().quantidade, 0.0)
+
+        // O registro sobe com o mesmo id (o servidor reconhece), e a correção vai pelo id que ele devolveu.
+        api.aoRegistrarMaterial = { _, p -> br.com.selebi.app.nucleo.rede.MaterialResposta(comMateriais(doServidor("srv1", p.quantidade)), "srv1", repetida = true) }
+        api.aoCorrigirMaterial = { _, _ -> throw IOException("sem sinal de novo") }
+        assertEquals(ResultadoEnvio.TENTAR_DE_NOVO, fila.enviar("u1"))
+        assertEquals("a tela não volta para a quantidade velha", 5.0, ordem().materiais.single().quantidade, 0.0)
+
+        api.aoCorrigirMaterial = { _, p -> OrdemTalvezResposta(comMateriais(doServidor("srv1", p.quantidade), versao = "2026-09-25T13:05:00.000Z")) }
+        assertEquals(ResultadoEnvio.TUDO_ENVIADO, fila.enviar("u1"))
+        assertEquals("corrigir:srv1:5.0", api.chamadas.last())
+        assertEquals(setOf(m.idCliente), api.materiaisRecebidos.map { it.idCliente }.toSet())
+        assertEquals(1, ordem().materiais.size)
+    }
+
+    @Test
+    fun `corrigir duas vezes sem sinal o que ja esta no servidor nao cria outro material`() = runBlocking {
+        copia.gravarTodas(listOf(comMateriais(doServidor("srv1", 2.0))))
+        for (q in listOf(3.0, 4.0)) {
+            assertFalse(fila.corrigirSeNaoSaiu("srv1", q))
+            fila.enfileirar(material("corrigir", quantidade = q, materialId = "srv1"))
+        }
+        assertEquals(1, ordem().materiais.size)
+        assertEquals(4.0, ordem().materiais.single().quantidade, 0.0)
+        assertEquals("só a última correção sobe", 1, banco.pendentes().todos().size)
+
+        assertFalse("está no servidor: precisa da retirada", fila.descartarSeNaoSaiu("srv1"))
+        fila.enfileirar(material("remover", materialId = "srv1"))
+        assertTrue(ordem().materiais.isEmpty())
+        api.aoRemoverMaterial = { OrdemTalvezResposta(comMateriais(versao = "2026-09-25T13:05:00.000Z")) }
+        assertEquals(ResultadoEnvio.TUDO_ENVIADO, fila.enviar("u1"))
+        assertEquals(listOf("remover:srv1"), api.chamadas)
+    }
+
+    @Test
+    fun `registro recusado leva junto a correcao e a retirada que vinham atras`() = runBlocking {
+        copia.gravarTodas(listOf(dto()))
+        api.aoBuscar = { OrdemResposta(dto(versao = "2026-09-25T12:02:00.000Z")) }
+        api.aoRegistrarMaterial = { _, _ -> throw IOException("sem sinal") }
+        val corrigido = material("registrar")
+        fila.enfileirar(corrigido)
+        fila.enviar("u1")
+        fila.enfileirar(material("corrigir", quantidade = 7.0, materialId = corrigido.idCliente))
+        val removido = material("registrar", itemId = "e2")
+        fila.enfileirar(removido)
+        fila.enfileirar(material("remover", itemId = "e2", materialId = removido.idCliente))
+
+        api.aoRegistrarMaterial = { _, _ -> throw recusa(400, "validacao", "Esse item não está no estoque.") }
+        assertEquals(ResultadoEnvio.TUDO_ENVIADO, fila.enviar("u1"))
+        val restou = banco.pendentes().todos().single()
+        assertEquals("o que foi tirado depois não vira recusa na tela", corrigido.idCliente, restou.idCliente)
+        assertEquals(7.0, json.decodeFromString(MaterialNaFila.serializer(), restou.corpoJson).quantidade, 0.0)
+        assertTrue(ordem().materiais.isEmpty())
+    }
+
     @Test
     fun `contagem sobe sem ser de OS e vira aviso`() = runBlocking {
         copia.gravarTodas(listOf(dto()))
@@ -523,6 +818,7 @@ class FilaEnvioTest {
         )
         assertEquals(ResultadoEnvio.TUDO_ENVIADO, fila.enviar("u1"))
         assertEquals(id, api.contagensRecebidas.single().idCliente)
+        assertNotNull("vai o relógio deste celular, para o servidor acertar a hora da contagem", api.contagensRecebidas.single().enviadoEm)
         assertNotNull("a OS não é tocada pela contagem", banco.ordens().buscar("os1"))
         assertTrue(banco.pendentes().todos().isEmpty())
     }
